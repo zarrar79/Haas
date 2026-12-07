@@ -14,6 +14,10 @@ import {
 } from "@/components/shell/nav-utils";
 import { WorkspaceNavLink } from "@/components/shell/workspace-nav-link";
 import { useSelectedEvent } from "@/features/events/selected-event-context";
+import {
+  useHackathonDisplayName,
+  useSelectWorkspace,
+} from "@/features/events/select-workspace-modal";
 import { useEffectiveHackathonId } from "@/features/events/use-effective-hackathon-id";
 import { useScrollThumbVisible } from "@/lib/use-scroll-thumb-visible";
 import { useUiPreferences } from "@/theme/ui-preferences";
@@ -43,6 +47,8 @@ export function AppSidebar({
   const workspaceHackathonId = effectiveHackathonId ?? selectedHackathonId;
   const { setMobileNavOpen } = useUiPreferences();
   const { ref: navScrollRef, className: navScrollClass } = useScrollThumbVisible();
+  const { openSelectWorkspace } = useSelectWorkspace();
+  const workspaceName = useHackathonDisplayName(workspaceHackathonId);
 
   const sections = useMemo(
     () => filterSections(isPlatformOperator, isEventOnlyAdmin),
@@ -53,9 +59,24 @@ export function AppSidebar({
     hackathons: true,
     "event-ctf": true,
     "event-koth": true,
-    "event-ad": false,
+    "event-ad": true,
     system: false,
   });
+
+  // Selecting a hackathon (event) expands its workspace: CTF, KOTH and A&D.
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
+  if (workspaceHackathonId && workspaceHackathonId !== expandedFor) {
+    setExpandedFor(workspaceHackathonId);
+    setOpenGroups((prev) => ({
+      ...prev,
+      "event-ctf": true,
+      "event-koth": true,
+      "event-ad": true,
+    }));
+  }
+
+  const pickWorkspace = () =>
+    openSelectWorkspace({ rawHref: "/events/current", label: "Overview" });
 
   useEffect(() => {
     // Keep the active mode umbrella expanded while browsing its tabs.
@@ -124,6 +145,34 @@ export function AppSidebar({
             <p className="mb-3 pl-3 text-[0.7rem] font-bold uppercase tracking-[0.12em] text-[var(--sidebar-section)]">
               {section.title}
             </p>
+            {section.id === "event" ? (
+              <button
+                type="button"
+                onClick={pickWorkspace}
+                title={
+                  workspaceHackathonId
+                    ? "Switch to another hackathon"
+                    : "Select a hackathon to open its workspace"
+                }
+                className="mb-2 flex w-full min-w-0 items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-3 py-2 text-left text-[0.8125rem] transition hover:bg-[var(--sidebar-hover-bg)]"
+              >
+                <span
+                  className={`min-w-0 flex-1 truncate ${
+                    workspaceHackathonId
+                      ? "font-semibold text-[var(--sidebar-text)]"
+                      : "text-[var(--sidebar-muted)]"
+                  }`}
+                >
+                  {workspaceHackathonId
+                    ? workspaceName || "Selected hackathon"
+                    : "Select a hackathon…"}
+                </span>
+                <span className="shrink-0 text-[0.7rem] font-semibold text-[var(--sidebar-accent)]">
+                  {workspaceHackathonId ? "Change" : "Select"}
+                </span>
+              </button>
+            ) : null}
+            {section.id === "event" && !workspaceHackathonId ? null : (
             <div className="flex min-w-0 flex-col gap-1">
               {section.items.map((item) => {
                 const hasChildren = Boolean(item.children?.length);
@@ -183,6 +232,7 @@ export function AppSidebar({
                 );
               })}
             </div>
+            )}
           </div>
         ))}
       </nav>

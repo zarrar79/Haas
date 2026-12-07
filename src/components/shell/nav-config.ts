@@ -1,4 +1,8 @@
 import type { NavIconName } from "@/components/shell/nav-icon";
+import {
+  AD_EVENT_SECTIONS,
+  buildAdEventSectionHref,
+} from "@/features/attack-defence/ad-nav";
 
 export type NavChild = {
   id: string;
@@ -182,14 +186,13 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
         id: "event-ad",
         label: "Attack & Defense",
         icon: "event-ad",
-        children: [
-          {
-            id: "event-ad-window",
-            label: "Play window",
-            href: "/events/current/ad",
-            icon: "event-ad",
-          },
-        ],
+        // A&D event, teams and ops are scoped to this event workspace.
+        children: AD_EVENT_SECTIONS.map((section) => ({
+          id: `event-ad-${section.id}`,
+          label: section.label,
+          href: buildAdEventSectionHref("current", section.id),
+          icon: section.icon,
+        })),
       },
       {
         id: "event-members",

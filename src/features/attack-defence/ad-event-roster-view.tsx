@@ -5,12 +5,12 @@ import { useMemo, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import { FILTER_CONTROL_CLASS } from "@/components/ui/form-control";
 import {
   ListPageStat,
   ListPageStats,
   ListPageStatsDot,
 } from "@/components/ui/list-page-stats";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   FilterSelect,
   FilterTextField,
@@ -20,19 +20,25 @@ import {
   createAdPlaying,
   createAdPlayingTeam,
   deleteAdPlayingTeam,
+  updateAdPlayingTeam,
   type AdChallenge,
   type AdPlaying,
   type AdPlayingTeam,
 } from "@/features/attack-defence/attack-defence-api";
 import type { EventTeam } from "@/features/teams/team-api";
+import { TeamFormModal } from "@/features/teams/event-teams-view";
 
 type Props = {
   eventId: string;
+  /** Owning event: teams created here belong to this event only. */
+  hackathonId: string;
   canWrite: boolean;
   playings: AdPlaying[];
   playingTeams: AdPlayingTeam[];
   challenges: AdChallenge[];
   platformTeams: EventTeam[];
+  /** Scope matchups to this AdPlaying; assignments go here. */
+  selectedPlayingId?: string;
   onChanged: () => void | Promise<void>;
 };
 
@@ -95,17 +101,20 @@ function withSerialColumn(
 
 export function AdEventRosterView({
   eventId,
+  hackathonId,
   canWrite,
   playings,
   playingTeams,
   challenges,
   platformTeams,
+  selectedPlayingId = "",
   onChanged,
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [filters, setFilters] = useState<MatchupFilters>(EMPTY_FILTERS);
+  const [createTeamOpen, setCreateTeamOpen] = useState(false);
 
   const setFilter = <K extends keyof MatchupFilters>(
     key: K,
@@ -121,30 +130,34 @@ export function AdEventRosterView({
     [filters],
   );
 
+  const scopedPlayingTeams = useMemo(() => {
+    if (!selectedPlayingId) return playingTeams;
+    return playingTeams.filter((pt) => pt.ad_playing === selectedPlayingId);
+  }, [playingTeams, selectedPlayingId]);
+
   const enrolledByTeamId = useMemo(() => {
     const map = new Map<string, AdPlayingTeam>();
-    for (const pt of playingTeams) map.set(pt.team, pt);
+    for (const pt of scopedPlayingTeams) map.set(pt.team, pt);
     return map;
-  }, [playingTeams]);
-
-  const enrolledByChallengeId = useMemo(() => {
-    const map = new Map<string, AdPlayingTeam>();
-    for (const pt of playingTeams) map.set(pt.challenge, pt);
-    return map;
-  }, [playingTeams]);
+  }, [scopedPlayingTeams]);
 
   const freeTeams = useMemo(
     () => platformTeams.filter((t) => !enrolledByTeamId.has(t.id)),
     [platformTeams, enrolledByTeamId],
   );
 
-  const freeChallenges = useMemo(
-    () => challenges.filter((c) => !enrolledByChallengeId.has(c.id)),
-    [challenges, enrolledByChallengeId],
+  /** Any active challenge: several teams may defend instances of the same one. */
+  const assignableChallenges = useMemo(
+    () =>
+      challenges
+        .filter((c) => c.is_active !== false)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [challenges],
   );
 
-  const countsMatch =
-    freeTeams.length > 0 && freeTeams.length === freeChallenges.length;
+  const canRandomAssign = freeTeams.length > 0 && assignableChallenges.length > 0;
+
+  const canAssign = Boolean(selectedPlayingId || playings[0]);
 
   const challengeOptions = useMemo(
     () =>
@@ -185,6 +198,10 @@ export function AdEventRosterView({
   }, [rows, filters]);
 
   const ensurePlaying = async () => {
+    if (selectedPlayingId) {
+      const selected = playings.find((p) => p.id === selectedPlayingId);
+      if (selected) return selected;
+    }
     if (playings[0]) return playings[0];
     return createAdPlaying({
       event: eventId,
@@ -230,16 +247,39 @@ export function AdEventRosterView({
     }
   };
 
+  const toggleTeamActive = async (pt: AdPlayingTeam) => {
+    if (!canWrite) return;
+    const nextActive = pt.is_active === false;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await updateAdPlayingTeam(pt.id, { is_active: nextActive });
+      setMessage(
+        nextActive ? "Team activated." : "Team deactivated.",
+      );
+      await onChanged();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update team",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const randomAssign = async () => {
     if (!canWrite) return;
+    if (!canAssign) {
+      setError("Select a playing above first.");
+      return;
+    }
     if (freeTeams.length === 0) {
       setError("No free teams left to assign.");
       return;
     }
-    if (freeTeams.length !== freeChallenges.length) {
-      setError(
-        `Random assign needs equal free teams and challenges (${freeTeams.length} team${freeTeams.length === 1 ? "" : "s"}, ${freeChallenges.length} challenge${freeChallenges.length === 1 ? "" : "s"}).`,
-      );
+    if (assignableChallenges.length === 0) {
+      setError("No active challenges to assign.");
       return;
     }
     setBusy(true);
@@ -247,12 +287,13 @@ export function AdEventRosterView({
     setMessage(null);
     try {
       const playing = await ensurePlaying();
-      const shuffled = shuffle(freeChallenges);
+      // Spread challenges evenly: each is used at most once more than any other.
+      const shuffled = shuffle(assignableChallenges);
       for (let i = 0; i < freeTeams.length; i += 1) {
         await createAdPlayingTeam({
           ad_playing: playing.id,
           team: freeTeams[i].id,
-          challenge: shuffled[i].id,
+          challenge: shuffled[i % shuffled.length].id,
         });
       }
       setMessage(
@@ -276,37 +317,67 @@ export function AdEventRosterView({
             Matchups
           </h3>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Assign each team a challenge from the dropdown of unassigned
-            challenges. One challenge per team.
+            Assign each team a challenge. Several teams can share a
+            challenge: each gets its own instance (VM) of it
+            {selectedPlayingId
+              ? ` on playing ${selectedPlayingId.slice(0, 8)}…`
+              : ""}
+            .
           </p>
           <p className="mt-2 text-xs text-[var(--text-muted)]">
             Free teams:{" "}
             <strong className="text-[var(--text)]">{freeTeams.length}</strong>
             {" · "}
-            Unassigned challenges:{" "}
+            Active challenges:{" "}
             <strong className="text-[var(--text)]">
-              {freeChallenges.length}
+              {assignableChallenges.length}
             </strong>
             {" · "}
             Paired:{" "}
-            <strong className="text-[var(--text)]">{playingTeams.length}</strong>
+            <strong className="text-[var(--text)]">
+              {scopedPlayingTeams.length}
+            </strong>
           </p>
         </div>
         {canWrite ? (
+          <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
-            disabled={busy || !countsMatch}
+            variant="secondary"
+            disabled={busy}
+            title="Create a team for this event"
+            onClick={() => setCreateTeamOpen(true)}
+          >
+            Create team
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy || !canRandomAssign || !canAssign}
             title={
-              countsMatch
-                ? "Shuffle unassigned challenges onto free teams"
-                : "Needs equal free team and challenge counts"
+              !canAssign
+                ? "Select a playing above first"
+                : canRandomAssign
+                  ? "Spread active challenges evenly over the free teams"
+                  : "Needs free teams and at least one active challenge"
             }
             onClick={() => void randomAssign()}
           >
             Randomly assign
           </Button>
+          </div>
         ) : null}
       </div>
+
+      <TeamFormModal
+        open={createTeamOpen}
+        mode="create"
+        hackathonId={hackathonId}
+        onClose={() => setCreateTeamOpen(false)}
+        onSaved={() => {
+          setMessage("Team created for this event.");
+          void onChanged();
+        }}
+      />
 
       {error ? <Alert variant="error">{error}</Alert> : null}
       {message ? <Alert variant="success">{message}</Alert> : null}
@@ -411,47 +482,28 @@ export function AdEventRosterView({
                 return <span className="text-[var(--text-muted)]">—</span>;
               }
 
+              const placeholder = !canAssign
+                ? "Select a playing first…"
+                : assignableChallenges.length
+                  ? "Select challenge…"
+                  : "No active challenges";
+
               return (
-                <select
-                  className={`${FILTER_CONTROL_CLASS} min-w-[14rem]`}
+                <SearchableSelect
+                  options={assignableChallenges.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                  }))}
                   value=""
-                  disabled={busy || freeChallenges.length === 0}
-                  onChange={(e) => {
-                    const challengeId = e.target.value;
+                  disabled={
+                    busy || !canAssign || assignableChallenges.length === 0
+                  }
+                  placeholder={placeholder}
+                  emptyMessage="No matching challenges"
+                  onChange={(challengeId) => {
                     if (challengeId) void assignPair(r.id, challengeId);
                   }}
-                >
-                  <option value="">
-                    {freeChallenges.length
-                      ? "Select challenge…"
-                      : "No unassigned challenges"}
-                  </option>
-                  {freeChallenges.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              );
-            },
-          },
-          {
-            key: "combo",
-            header: "Challenge–team",
-            wrap: true,
-            render: (r) => {
-              if (!r.assignment) {
-                return (
-                  <span className="text-[var(--text-muted)]">Not paired</span>
-                );
-              }
-              return (
-                <span className="text-sm text-[var(--text)]">
-                  {r.team.name}
-                  <span className="mx-1.5 text-[var(--text-muted)]">↔</span>
-                  {r.assignment.challenge_name ||
-                    r.assignment.challenge.slice(0, 8)}
-                </span>
+                />
               );
             },
           },
@@ -465,24 +517,46 @@ export function AdEventRosterView({
             ),
           },
           {
+            key: "active",
+            header: "Active",
+            render: (r) => {
+              if (!r.assignment) {
+                return <span className="text-[var(--text-muted)]">—</span>;
+              }
+              return r.assignment.is_active === false ? "no" : "yes";
+            },
+          },
+          {
             key: "actions",
             header: "",
             sticky: "right",
             render: (r) => {
-              if (!canWrite || !r.assignment) {
+              const pt = r.assignment;
+              // Only when a challenge is assigned — unpaired rows have no Remove.
+              if (!canWrite || !pt?.challenge) {
                 return (
                   <span className="text-xs text-[var(--text-muted)]">—</span>
                 );
               }
               return (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void removeAssignment(r.assignment!)}
-                >
-                  Remove
-                </Button>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void toggleTeamActive(pt)}
+                  >
+                    {pt.is_active === false ? "Activate" : "Deactivate"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void removeAssignment(pt)}
+                  >
+                    Remove
+                  </Button>
+                </div>
               );
             },
           },

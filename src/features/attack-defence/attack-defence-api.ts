@@ -2,7 +2,14 @@
  * Haas-Client bindings for Attack & Defence.
  * All calls go through /api/haas/... → src/apps/haas (not /api/ad/).
  */
-import { haasGet, haasList, haasSend, toFormData } from "@/lib/haas-api";
+import {
+  haasGet,
+  haasList,
+  haasListAll,
+  haasListPage,
+  haasSend,
+  toFormData,
+} from "@/lib/haas-api";
 
 export type AdEventStatus =
   | "draft"
@@ -13,6 +20,9 @@ export type AdEventStatus =
 
 export type AdEvent = {
   id: string;
+  /** Owning hackathon (PlayingHackathon.attack_defense); null = not linked to an event. */
+  hackathon_id?: string | null;
+  hackathon_name?: string | null;
   name: string;
   description?: string;
   global_namespace?: string;
@@ -21,6 +31,8 @@ export type AdEvent = {
   total_rounds: number;
   round_duration_sec: number;
   uptime_check_interval_sec?: number;
+  /** Seconds between entitled (direct) checks of each owner-checked service (min 30). */
+  direct_check_interval_sec?: number;
   start_datetime?: string | null;
   end_datetime?: string | null;
   duration_minutes?: number | null;
@@ -37,6 +49,8 @@ export type AdEventWrite = {
   total_rounds?: number;
   round_duration_sec?: number;
   uptime_check_interval_sec?: number;
+  /** Seconds between entitled (direct) checks of each owner-checked service (min 30). */
+  direct_check_interval_sec?: number;
   start_datetime?: string | null;
   is_active?: boolean;
 };
@@ -81,11 +95,23 @@ export type AdChallenge = {
   yaml_manifest?: string;
   attachment?: string | null;
   attachment_url?: string | null;
+  /** Active instances (machines) of this challenge, across events. */
   machine_count?: number;
   service_count?: number;
-  machine_ip?: string | null;
-  machine_status?: string | null;
+  machines?: AdMachineSummary[];
   is_active?: boolean;
+};
+
+/** One deployed instance of a challenge, as listed on the challenge. */
+export type AdMachineSummary = {
+  id: string;
+  vm_name?: string;
+  status?: string;
+  ip_address?: string | null;
+  ad_playing?: string | null;
+  event?: string | null;
+  playing_team?: string | null;
+  team_name?: string | null;
 };
 
 export type AdServiceCategory = {
@@ -110,8 +136,18 @@ export type AdService = {
   port?: number | null;
   slot: string;
   probe_script?: string;
-  service_status?: string;
+  /** Entitled-staff credential type; "" = not owner-checked (no staff credential). */
+  entitled_type?: EntitledType;
+  /** Entitled staff role (names the client certificate). */
+  entitled_role?: string;
+  /**
+   * Read-only, derived server-side for one team's instance: up | compromised
+   * (flag captured this round) | down. Services are template rows, so this is
+   * null unless the list is scoped by `playing_team` / `machine`.
+   */
+  service_status?: string | null;
   effective_port?: number;
+  /** Time of the uptime check the status came from (null = no check this round). */
   last_up_status_updated?: string | null;
 };
 
@@ -119,6 +155,10 @@ export type AdMachine = {
   id: string;
   challenge: string;
   challenge_name?: string;
+  /** Playing (and event) this instance serves; fixed at deploy. */
+  ad_playing?: string | null;
+  event?: string | null;
+  event_name?: string | null;
   playing_team?: string | null;
   playing_team_id?: string | null;
   team_id?: string | null;
@@ -129,10 +169,35 @@ export type AdMachine = {
   namespace?: string | null;
   k8s_namespace?: string;
   deploy_mode?: string;
+  /** Instance YAML rendered from the challenge template (read-only). */
   yaml_manifest?: string;
   status?: string;
+  /** Soft-deactivate flag; inactive rows are kept and not reused on deploy. */
+  is_active?: boolean;
   /** Pepper-mixed 64-character token set on successful deploy; empty until then. */
   auth_token?: string;
+  /** SHA-256 hex of auth_token (the value injected into the VM). */
+  auth_token_sha256?: string;
+  /** Decrypted SSH password for user `organiser`; empty until deployed. */
+  organiser_password?: string;
+  /** Decrypted SSH password for user `maintainer`; empty until deployed. */
+  maintainer_password?: string;
+  /**
+   * How far the VM management API is trusted:
+   * `pinned` (its proven certificate is the only one accepted),
+   * `not_enrolled` (can prove it, not done yet: no flags or uptime until it is),
+   * `unverified` (image without an enrolment key: TLS like `curl -k`),
+   * `cannot_pin` (no enrolment key while pinning is required: no flags or uptime).
+   */
+  vm_api_trust?: "pinned" | "not_enrolled" | "unverified" | "cannot_pin";
+  /** SHA-256 of the pinned VM API certificate. */
+  server_cert_sha256?: string;
+  server_cert_not_after?: string | null;
+  server_cert_enrolled_at?: string | null;
+  /** Failed enrolment attempts since the last deploy, and why the last one failed. */
+  enrol_attempts?: number;
+  enrol_next_attempt_at?: string | null;
+  enrol_error?: string;
   services?: AdService[];
   services_up?: number;
   services_down?: number;
@@ -145,7 +210,10 @@ export type AdPlaying = {
   event: string;
   is_open?: boolean;
   is_active?: boolean;
+  /** Opaque ad-scorer session id when the playing is synced to the scorer. */
+  scorer_session_id?: string;
   created_at?: string;
+  updated_at?: string;
 };
 
 export type AdTeamMember = {
@@ -190,6 +258,8 @@ export type AdFlag = {
   service_slot?: string;
   challenge_id?: string | null;
   challenge_name?: string | null;
+  /** Defending team name for the planted flag. */
+  team_name?: string | null;
   machine_ip?: string | null;
   is_active?: boolean;
   is_captured?: boolean;
@@ -216,23 +286,32 @@ export type AdFlagSubmission = {
   flag?: string;
 };
 
+/** Raw probe blob from scorer drain (`ad_uptime_check`). */
 export type AdUptimeCheck = {
   id: string;
-  playing_team: string;
-  service: string;
+  vm_ip?: string | null;
   round: string;
   round_check_count?: number;
-  service_status?: string;
+  direct_result?: string;
+  indirect_result?: string;
   check_time?: string;
 };
 
+/** Per-service row expanded from checks (`ad_uptime_final`) — Uptime tab. */
 export type AdUptimeFinal = {
   id: string;
   playing_team: string;
   service: string;
+  slot?: string;
   round: string;
+  /** From ``UptimeFinal.round`` FK → ``Round.round_number``. */
+  round_number?: number | null;
   round_check_count?: number;
   service_status?: string;
+  /** Raw direct probe for this service slot (from matching UptimeCheck). */
+  direct_status?: string | null;
+  /** Raw indirect probe for this service slot (from matching UptimeCheck). */
+  indirect_status?: string | null;
   check_time?: string;
 };
 
@@ -265,11 +344,17 @@ export function listAdEvents(filters?: {
   search?: string;
   status?: string;
   is_active?: string;
+  /** Only the A&D event owned by this hackathon. */
+  hackathon?: string;
+  /** "true" → A&D events not linked to any hackathon yet. */
+  unlinked?: string;
 }) {
   return haasList<AdEvent>("ad/events", {
     search: filters?.search,
     status: filters?.status,
     is_active: filters?.is_active,
+    hackathon: filters?.hackathon,
+    unlinked: filters?.unlinked,
     limit: "200",
   });
 }
@@ -290,9 +375,16 @@ export function deleteAdEvent(id: string) {
   return haasSend<unknown>(`ad/events/${id}`, { method: "DELETE" });
 }
 
+export type AdEventReadiness = {
+  ready: boolean;
+  playing_id?: string;
+  /** Problems that leave a team unscored or without flags; start is not refused. */
+  warnings?: string[];
+};
+
 /** Lifecycle via haas AdEventLifecycleView: readiness|start|pause|resume|stop|reopen */
 export function adEventLifecycle(eventId: string, action: string) {
-  return haasSend<AdEvent | { ready: boolean; playing_id?: string }>(
+  return haasSend<AdEvent | AdEventReadiness>(
     `ad/events/${eventId}/${action}`,
     { method: "POST", body: {} },
   );
@@ -407,27 +499,38 @@ export function uploadAdChallengeYaml(id: string, file: File) {
   });
 }
 
-export function spawnAdChallenge(id: string, file?: File | null) {
+/**
+ * Deploy one new instance of the challenge into an event: for `playingTeam`
+ * (a team with this challenge and no machine yet) or team-less when omitted.
+ */
+export function spawnAdChallenge(
+  id: string,
+  eventId: string,
+  options?: { playingTeam?: string | null; file?: File | null },
+) {
+  const fields: Record<string, string> = { event: eventId };
+  if (options?.playingTeam) fields.playing_team = options.playingTeam;
   return haasSend<{
     challenge: AdChallenge;
     spawned: AdMachine[];
-    errors: { machine_id: string; error: string }[];
+    errors: { machine_id: string | null; error: string }[];
   }>(`ad/challenges/${id}/spawn`, {
     method: "POST",
-    body: file
-      ? toFormData({}, { file, fileField: "yaml" })
-      : {},
+    body: options?.file
+      ? toFormData(fields, { file: options.file, fileField: "yaml" })
+      : fields,
   });
 }
 
-export function stopAdChallenge(id: string) {
+/** Stop every deployed instance of the challenge in one event. */
+export function stopAdChallenge(id: string, eventId: string) {
   return haasSend<{
     challenge: AdChallenge;
     stopped: AdMachine[];
     errors: { machine_id: string; error: string }[];
   }>(`ad/challenges/${id}/stop`, {
     method: "POST",
-    body: {},
+    body: { event: eventId },
   });
 }
 
@@ -468,14 +571,19 @@ export function deleteAdServiceCategory(id: string) {
 export function listAdMachines(filters?: {
   challenge?: string;
   playing_team?: string;
+  event?: string;
   status?: string;
   search?: string;
+  /** Default active-only. Use `"all"` to include inactive; `"false"` for inactive only. */
+  is_active?: string;
 }) {
   return haasList<AdMachine>("ad/machines", {
     challenge: filters?.challenge,
     playing_team: filters?.playing_team,
+    event: filters?.event,
     status: filters?.status,
     search: filters?.search,
+    is_active: filters?.is_active,
     limit: "200",
   });
 }
@@ -488,25 +596,30 @@ export function updateAdMachine(id: string, body: Partial<AdMachine>) {
   return haasSend<AdMachine>(`ad/machines/${id}`, { method: "PATCH", body });
 }
 
-export function deleteAdMachine(id: string) {
+/** Soft-deactivate: stops the VM if needed and keeps an inactive history row. */
+export function deactivateAdMachine(id: string) {
   return haasSend<unknown>(`ad/machines/${id}`, { method: "DELETE" });
+}
+
+/** Reactivate a soft-deactivated machine; a machine-less team of its challenge gets it back. */
+export function activateAdMachine(id: string) {
+  return updateAdMachine(id, { is_active: true });
+}
+
+/** @deprecated Prefer deactivateAdMachine — machines are soft-deactivated only. */
+export function deleteAdMachine(id: string) {
+  return deactivateAdMachine(id);
 }
 
 export function getAdMachine(id: string) {
   return haasGet<AdMachine>(`ad/machines/${id}`);
 }
 
-export function uploadAdMachineYaml(id: string, file: File) {
-  return haasSend<AdMachine>(`ad/machines/${id}/upload-yaml`, {
-    method: "POST",
-    body: toFormData({}, { file, fileField: "yaml" }),
-  });
-}
-
-export function spawnAdMachine(id: string, file?: File | null) {
+/** (Re)deploy this instance from its challenge's current YAML template. */
+export function spawnAdMachine(id: string) {
   return haasSend<AdMachine>(`ad/machines/${id}/spawn`, {
     method: "POST",
-    body: file ? toFormData({}, { file, fileField: "yaml" }) : {},
+    body: {},
   });
 }
 
@@ -517,10 +630,81 @@ export function stopAdMachine(id: string) {
   });
 }
 
-export function listAdServices(filters?: { challenge?: string; category?: string }) {
+/**
+ * Forget the pinned VM API certificate and enrol again (the VM proves it).
+ * Only after investigating a rejected certificate; never needed after a reset.
+ */
+export function reEnrolAdMachine(id: string) {
+  return haasSend<AdMachine>(`ad/machines/${id}/re-enrol`, {
+    method: "POST",
+    body: {},
+  });
+}
+
+export type EntitledType = "" | "password" | "ed25519" | "client-cert";
+
+/** One entitled-staff credential the backend holds (operators only: `secret` is decrypted). */
+export type AdEntitledCredential = {
+  slot: string;
+  generation: number;
+  type: Exclude<EntitledType, "">;
+  role: string;
+  /** null = sent but not (yet) confirmed by the VM. */
+  acknowledged_at: string | null;
+  /** Exactly what the VM holds: digest / public_key / fingerprint. */
+  verifier: Record<string, string>;
+  /** password | private_key_pem | cert_pem + key_pem; null if it cannot be decrypted. */
+  secret: Record<string, string> | null;
+  secret_error: string;
+};
+
+export type AdEntitledState = {
+  declared: { slot: string; type: Exclude<EntitledType, "">; role: string }[];
+  credentials: AdEntitledCredential[];
+};
+
+/** The VM's view of one slot (`GET /infra/v1/entitled`) compared with the backend's. */
+export type AdEntitledSlotCheck = {
+  slot: string;
+  declared_type: EntitledType;
+  vm_generation: number | null;
+  vm_type: string | null;
+  state: "in_sync" | "not_set" | "type_changed" | "unknown_generation";
+};
+
+/** Declared entitled services and held credentials of a machine (audited reveal). */
+export function getAdMachineEntitled(id: string) {
+  return haasGet<AdEntitledState>(`ad/machines/${id}/entitled`);
+}
+
+/** Ask the VM which verifier generations it holds and compare with ours. */
+export function checkAdMachineEntitled(id: string) {
+  return haasSend<AdEntitledState & { slots: AdEntitledSlotCheck[] }>(
+    `ad/machines/${id}/entitled/check`,
+    { method: "POST", body: {} },
+  );
+}
+
+/** Fresh credentials for `slots` (default: every owner-checked service), sent to the VM. */
+export function setAdMachineEntitled(id: string, slots?: string[]) {
+  return haasSend<
+    AdEntitledState & { result: { generation: number; result: string | null; services: string[] } }
+  >(`ad/machines/${id}/entitled/set`, { method: "POST", body: slots?.length ? { slots } : {} });
+}
+
+export function listAdServices(filters?: {
+  challenge?: string;
+  category?: string;
+  /** Scope `service_status` to this team's instance. */
+  playing_team?: string;
+  /** Scope `service_status` to this machine's team. */
+  machine?: string;
+}) {
   return haasList<AdService>("ad/services", {
     challenge: filters?.challenge,
     category: filters?.category,
+    playing_team: filters?.playing_team,
+    machine: filters?.machine,
     limit: "200",
   });
 }
@@ -607,17 +791,48 @@ export function deleteAdPlayingTeam(id: string) {
   return haasSend<unknown>(`ad/playing-teams/${id}`, { method: "DELETE" });
 }
 
-export function listAdFlags(filters?: {
+export type AdFlagListFilters = {
   round?: string;
   service?: string;
+  event?: string;
+  ad_playing?: string;
+  challenge?: string;
+  slot?: string;
   is_active?: string;
-}) {
-  return haasList<AdFlag>("ad/flags", {
+  is_captured?: string;
+  q?: string;
+  page?: number;
+  limit?: number;
+};
+
+function adFlagQuery(filters?: AdFlagListFilters) {
+  return {
     round: filters?.round,
     service: filters?.service,
+    event: filters?.event,
+    ad_playing: filters?.ad_playing,
+    challenge: filters?.challenge,
+    slot: filters?.slot,
     is_active: filters?.is_active,
-    limit: "200",
+    is_captured: filters?.is_captured,
+    q: filters?.q,
+    page: filters?.page != null ? String(filters.page) : undefined,
+    limit: filters?.limit != null ? String(filters.limit) : undefined,
+  };
+}
+
+/** One page of flags (server-side filters + pagination). Prefer for the Flags tab. */
+export function listAdFlagsPage(filters?: AdFlagListFilters) {
+  return haasListPage<AdFlag>("ad/flags", {
+    ...adFlagQuery(filters),
+    page: String(filters?.page ?? 1),
+    limit: String(filters?.limit ?? 20),
   });
+}
+
+/** All matching flags (walks pages). Used by small viewers e.g. per-service. */
+export function listAdFlags(filters?: AdFlagListFilters) {
+  return haasListAll<AdFlag>("ad/flags", adFlagQuery(filters), 500);
 }
 
 /* ---- Read-only ops ---- */
@@ -655,23 +870,27 @@ export function listAdFlagSubmissions(filters?: {
 
 export function listAdUptimeChecks(filters?: {
   round?: string;
-  playing_team?: string;
+  vm_ip?: string;
 }) {
   return haasList<AdUptimeCheck>("ad/uptime-checks", {
     round: filters?.round,
-    playing_team: filters?.playing_team,
+    vm_ip: filters?.vm_ip,
     limit: "200",
   });
 }
 
 export function listAdUptimeFinals(filters?: {
+  event?: string;
+  ad_playing?: string;
   round?: string;
   playing_team?: string;
 }) {
   return haasList<AdUptimeFinal>("ad/uptime-finals", {
+    event: filters?.event,
+    ad_playing: filters?.ad_playing,
     round: filters?.round,
     playing_team: filters?.playing_team,
-    limit: "200",
+    limit: "500",
   });
 }
 

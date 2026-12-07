@@ -1,0 +1,60 @@
+{
+  "services": [
+    {
+      "id": "S01",
+      "name": "Refinery personnel access",
+      "category": "Identity",
+      "entitled": null,
+      "public_port": 443
+    },
+    {
+      "id": "S02",
+      "name": "Fuel customer and logistics portal",
+      "category": "Portal",
+      "entitled": null,
+      "public_port": 443
+    },
+    {
+      "id": "S03",
+      "name": "Production and loading planning",
+      "category": "Workflow",
+      "entitled": null,
+      "public_port": 445
+    },
+    {
+      "id": "S04",
+      "name": "Product and tank records",
+      "category": "Data",
+      "entitled": null,
+      "public_port": 443
+    },
+    {
+      "id": "S05",
+      "name": "Refinery logistics exchange - dispatch workflow",
+      "category": "Workflow",
+      "entitled": null,
+      "public_port": 9100
+    },
+    {
+      "id": "S06",
+      "name": "Refinery and tank transfer control - native gateway",
+      "category": "Operations",
+      "entitled": null,
+      "public_port": 4369
+    },
+    {
+      "id": "S07",
+      "name": "Refinery asset and transfer profiles",
+      "category": "Operations",
+      "entitled": null,
+      "public_port": 443
+    },
+    {
+      "id": "S08",
+      "name": "Refinery settings and restore",
+      "category": "Recovery",
+      "entitled": null,
+      "public_port": 443
+    }
+  ]
+}

@@ -29,9 +29,17 @@ import {
   TableScroll,
 } from "@/components/ui/table-scroll";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
+import { AdChallengeCreateModal } from "@/features/attack-defence/ad-challenge-create-modal";
+import {
+  deleteAdChallenge,
+  listAdChallenges,
+  updateAdChallenge,
+  type AdChallenge,
+} from "@/features/attack-defence/attack-defence-api";
 import { AttachChallengeModal } from "@/features/challenges/attach-challenge-modal";
 import { ChallengeCreateModal } from "@/features/challenges/challenge-create-modal";
 import { ChallengeDetailModal } from "@/features/challenges/challenge-detail-modal";
+import { ChallengeTypePickerModal } from "@/features/challenges/challenge-type-picker-modal";
 import {
   addPlayingChallenges,
   deleteChallenge,
@@ -69,8 +77,13 @@ import type { Hackathon } from "@/types/hackathon";
 type MembershipFilter = "all" | "added" | "not_added";
 type VmFilter = "all" | "vm" | "non_vm";
 type DynamicFilter = "all" | "static" | "dynamic";
+type KindFilter = "all" | "ctf" | "ad";
+type ChallengeKind = "ctf" | "ad";
 
 type Row = {
+  /** Stable selection/React key — `ctf:<id>` or `ad:<id>`. */
+  rowKey: string;
+  kind: ChallengeKind;
   challengeId: string;
   name: string;
   categoryId?: string | null;
@@ -87,13 +100,20 @@ type Row = {
   createdById?: string | null;
   createdByLabel?: string | null;
   createdAt?: string | null;
-  /** On the live playing roster for the scoped event. */
+  /** On the live playing roster for the scoped event (CTF only). */
   isAdded: boolean;
   /** Catalog hackathon ids where this challenge is on the playing roster. */
   playingHackathonIds: string[];
   /** Live playing-roster events (for chips / remove). */
   playingIn: ChallengeLinkedHackathon[];
+  /** A&D: service / instance counts for Meta column. */
+  adServiceCount?: number | null;
+  adMachineCount?: number | null;
 };
+
+function rowKeyFor(kind: ChallengeKind, id: string) {
+  return `${kind}:${id}`;
+}
 
 type EventChallengesViewProps = {
   hackathonId?: string;
@@ -144,6 +164,8 @@ function toRow(
     opts?.playingHackathonIds ?? playingIn.map((h) => h.id).filter(Boolean);
 
   return {
+    rowKey: rowKeyFor("ctf", challenge.id),
+    kind: "ctf",
     challengeId: challenge.id,
     name: challenge.name,
     categoryId: asId(challenge.category),
@@ -171,6 +193,34 @@ function toRow(
   };
 }
 
+function adToRow(challenge: AdChallenge): Row {
+  const services =
+    typeof challenge.service_count === "number" ? challenge.service_count : null;
+  const machines =
+    typeof challenge.machine_count === "number" ? challenge.machine_count : null;
+  return {
+    rowKey: rowKeyFor("ad", challenge.id),
+    kind: "ad",
+    challengeId: challenge.id,
+    name: challenge.name,
+    category: null,
+    difficulty: null,
+    typeName: "Attack & Defense",
+    isDynamic: null,
+    hasVm: true,
+    isActive:
+      typeof challenge.is_active === "boolean" ? challenge.is_active : null,
+    createdInName: null,
+    createdByLabel: null,
+    createdAt: null,
+    isAdded: false,
+    playingHackathonIds: [],
+    playingIn: [],
+    adServiceCount: services,
+    adMachineCount: machines,
+  };
+}
+
 export function EventChallengesView({
   hackathonId: hackathonIdProp,
   syncUrl = true,
@@ -193,6 +243,7 @@ export function EventChallengesView({
   const { search, setSearch, debouncedSearch, focusId, clearDeepSearch } =
     useSectionSearch();
   const [membership, setMembership] = useState<MembershipFilter>("all");
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [difficultyFilter, setDifficultyFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -207,10 +258,15 @@ export function EventChallengesView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const [catalogLimited, setCatalogLimited] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
+  const [showTypePicker, setShowTypePicker] = useState(false);
+  const [showCtfCreate, setShowCtfCreate] = useState(false);
+  const [showAdCreate, setShowAdCreate] = useState(false);
   const [editingChallengeId, setEditingChallengeId] = useState<string | null>(
     null,
   );
+  const [editingAdChallengeId, setEditingAdChallengeId] = useState<
+    string | null
+  >(null);
   const [detailChallengeId, setDetailChallengeId] = useState<string | null>(
     null,
   );
@@ -293,23 +349,42 @@ export function EventChallengesView({
     try {
       let allChallenges: ChallengeSummary[] = [];
       let playing: ChallengeSummary[] = [];
+      let adChallenges: AdChallenge[] = [];
+
+      // Omit is_active: AdChallengeViewSet does not support "all" — any other
+      // value (including "all") is treated as is_active=false and hides live templates.
+      const adListPromise = listAdChallenges({
+        search: debouncedSearch || undefined,
+      }).catch((err) => {
+        console.error("[challenges] Failed to load A&D challenges", err);
+        return [] as AdChallenge[];
+      });
 
       if (isAllScope) {
-        allChallenges = await listAllChallenges(apiFilters);
+        [allChallenges, adChallenges] = await Promise.all([
+          listAllChallenges(apiFilters),
+          adListPromise,
+        ]);
         setInfo(
-          "Showing all challenges in the platform catalog. Select a hackathon to add challenges to its playing roster.",
+          "Showing CTF and Attack & Defense challenges. Select a hackathon to manage CTF playing roster membership.",
         );
       } else {
-        [allChallenges, playing] = await Promise.all([
-          listAllChallenges({
-            ...apiFilters,
-            hackathon: activeId,
-          }),
-          listPlayingChallenges(activeId, {
-            search: debouncedSearch || undefined,
-            limit: "200",
-          }),
+        [[allChallenges, playing], adChallenges] = await Promise.all([
+          Promise.all([
+            listAllChallenges({
+              ...apiFilters,
+              hackathon: activeId,
+            }),
+            listPlayingChallenges(activeId, {
+              search: debouncedSearch || undefined,
+              limit: "200",
+            }),
+          ]),
+          adListPromise,
         ]);
+        setInfo(
+          "CTF challenges are scoped to this event’s catalog/roster. A&D templates are global and listed here for convenience.",
+        );
       }
 
       setCatalogLimited(false);
@@ -349,16 +424,23 @@ export function EventChallengesView({
       }
 
       for (const challenge of allChallenges) {
-        merged.set(
-          challenge.id,
-          withScopedPlaying(challenge, playingIds.has(challenge.id)),
+        const row = withScopedPlaying(
+          challenge,
+          playingIds.has(challenge.id),
         );
+        merged.set(row.rowKey, row);
       }
 
       // Ensure every playing-roster challenge appears even if catalog page missed it.
       for (const challenge of playing) {
-        if (merged.has(challenge.id)) continue;
-        merged.set(challenge.id, withScopedPlaying(challenge, true));
+        const key = rowKeyFor("ctf", challenge.id);
+        if (merged.has(key)) continue;
+        merged.set(key, withScopedPlaying(challenge, true));
+      }
+
+      for (const challenge of adChallenges) {
+        const row = adToRow(challenge);
+        merged.set(row.rowKey, row);
       }
 
       setRows(
@@ -378,6 +460,14 @@ export function EventChallengesView({
 
   const filtered = useMemo(() => {
     const base = rows.filter((row) => {
+      if (kindFilter !== "all" && row.kind !== kindFilter) return false;
+
+      // CTF playing membership does not apply to A&D templates.
+      if (row.kind === "ad") {
+        if (!isAllScope && membership !== "all") return false;
+        return true;
+      }
+
       if (!isAllScope) {
         if (membership === "added" && !row.isAdded) return false;
         if (membership === "not_added" && row.isAdded) return false;
@@ -410,11 +500,16 @@ export function EventChallengesView({
       base,
       debouncedSearch,
       focusId,
-      challengeRowSearchParts,
-      (row) => row.challengeId,
+      (row) => [
+        ...challengeRowSearchParts(row),
+        row.kind,
+        row.kind === "ad" ? "attack defense a&d" : "ctf",
+      ],
+      (row) => row.rowKey,
     );
   }, [
     rows,
+    kindFilter,
     membership,
     categoryFilter,
     difficultyFilter,
@@ -439,6 +534,7 @@ export function EventChallengesView({
 
   function clearFilters() {
     clearDeepSearch();
+    setKindFilter("all");
     setMembership("all");
     setCategoryFilter("");
     setDifficultyFilter("");
@@ -457,19 +553,23 @@ export function EventChallengesView({
     }
   }
 
-  async function addChallenge(challengeId: string) {
+  async function addChallenge(row: Row) {
+    if (row.kind !== "ctf") {
+      setError("Only CTF challenges can be added to a playing roster.");
+      return;
+    }
     if (isAllScope) {
       setError("Select a hackathon first to add a challenge to playing.");
       return;
     }
-    setBusyId(challengeId);
+    setBusyId(row.rowKey);
     setError(null);
     try {
-      await addPlayingChallenges(activeId, [challengeId]);
+      await addPlayingChallenges(activeId, [row.challengeId]);
       const scoped = hackathons.find((h) => h.id === activeId);
       setRows((prev) =>
         prev.map((r) => {
-          if (r.challengeId !== challengeId) return r;
+          if (r.rowKey !== row.rowKey) return r;
           if (r.playingHackathonIds.includes(activeId)) {
             return { ...r, isAdded: true };
           }
@@ -495,29 +595,27 @@ export function EventChallengesView({
   }
 
   async function removePlayingAssociation(
-    challengeId: string,
+    row: Row,
     hackathonId: string,
-    challengeName?: string,
   ) {
+    if (row.kind !== "ctf") return;
     const event =
       hackathons.find((h) => h.id === hackathonId) ||
-      rows
-        .find((r) => r.challengeId === challengeId)
-        ?.playingIn.find((h) => h.id === hackathonId);
+      row.playingIn.find((h) => h.id === hackathonId);
     const ok = await confirm({
       title: "Remove from playing",
-      message: `Remove${challengeName ? ` “${challengeName}”` : " this challenge"} from the playing roster of ${hackathonLabel(event || { id: hackathonId })}?`,
+      message: `Remove “${row.name}” from the playing roster of ${hackathonLabel(event || { id: hackathonId })}?`,
       confirmLabel: "Remove",
       destructive: true,
     });
     if (!ok) return;
-    setBusyId(challengeId);
+    setBusyId(row.rowKey);
     setError(null);
     try {
-      await removePlayingChallenge(hackathonId, challengeId);
+      await removePlayingChallenge(hackathonId, row.challengeId);
       setRows((prev) =>
         prev.map((r) =>
-          r.challengeId === challengeId
+          r.rowKey === row.rowKey
             ? {
                 ...r,
                 isAdded:
@@ -540,9 +638,9 @@ export function EventChallengesView({
     }
   }
 
-  async function removeFromPlaying(challengeId: string, name?: string) {
-    if (isAllScope) return;
-    await removePlayingAssociation(challengeId, activeId, name);
+  async function removeFromPlaying(row: Row) {
+    if (isAllScope || row.kind !== "ctf") return;
+    await removePlayingAssociation(row, activeId);
   }
 
   function scopeHackathonId() {
@@ -557,10 +655,14 @@ export function EventChallengesView({
 
   async function toggleActive(row: Row) {
     const next = !(row.isActive === true);
-    setBusyId(row.challengeId);
+    setBusyId(row.rowKey);
     setError(null);
     try {
-      await setChallengeActive(row.challengeId, next, scopeHackathonId());
+      if (row.kind === "ad") {
+        await updateAdChallenge(row.challengeId, { is_active: next });
+      } else {
+        await setChallengeActive(row.challengeId, next, scopeHackathonId());
+      }
       await load();
     } catch (err) {
       setError(
@@ -577,7 +679,7 @@ export function EventChallengesView({
 
   async function removeChallenge(row: Row) {
     const ok = await confirm({
-      title: "Delete challenge",
+      title: row.kind === "ad" ? "Delete A&D challenge" : "Delete challenge",
       message: `Delete challenge "${row.name}"? This soft-deletes it (sets inactive).`,
       confirmLabel: "Delete",
       destructive: true,
@@ -585,10 +687,14 @@ export function EventChallengesView({
     if (!ok) {
       return;
     }
-    setBusyId(row.challengeId);
+    setBusyId(row.rowKey);
     setError(null);
     try {
-      await deleteChallenge(row.challengeId, scopeHackathonId());
+      if (row.kind === "ad") {
+        await deleteAdChallenge(row.challengeId);
+      } else {
+        await deleteChallenge(row.challengeId, scopeHackathonId());
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete challenge");
@@ -598,12 +704,12 @@ export function EventChallengesView({
   }
 
   const selectedRows = useMemo(
-    () => filtered.filter((row) => selectedKeys.has(row.challengeId)),
+    () => filtered.filter((row) => selectedKeys.has(row.rowKey)),
     [filtered, selectedKeys],
   );
 
   useEffect(() => {
-    const visible = new Set(filtered.map((r) => r.challengeId));
+    const visible = new Set(filtered.map((r) => r.rowKey));
     setSelectedKeys((prev) => {
       const next = new Set([...prev].filter((id) => visible.has(id)));
       return next.size === prev.size ? prev : next;
@@ -612,14 +718,22 @@ export function EventChallengesView({
 
   async function runBulk(
     label: string,
-    ids: string[],
-    worker: (id: string) => Promise<void>,
+    rowsToRun: Row[],
+    worker: (row: Row) => Promise<void>,
   ) {
-    if (ids.length === 0) return;
+    if (rowsToRun.length === 0) return;
     setBulkBusy(true);
     setError(null);
     try {
-      const result = await runBulkSequential(ids, worker);
+      const byKey = new Map(rowsToRun.map((r) => [r.rowKey, r]));
+      const result = await runBulkSequential(
+        rowsToRun.map((r) => r.rowKey),
+        async (key) => {
+          const row = byKey.get(key);
+          if (!row) throw new Error("Challenge not found in selection.");
+          await worker(row);
+        },
+      );
       setSelectedKeys(new Set());
       await load();
       if (result.failed > 0) {
@@ -635,32 +749,40 @@ export function EventChallengesView({
   }
 
   function bulkActivate(active: boolean) {
-    const ids = selectedRows.map((r) => r.challengeId);
-    void runBulk(active ? "Activate" : "Deactivate", ids, (id) =>
-      setChallengeActive(id, active, scopeHackathonId()).then(() => undefined),
-    );
+    void runBulk(active ? "Activate" : "Deactivate", selectedRows, async (row) => {
+      if (row.kind === "ad") {
+        await updateAdChallenge(row.challengeId, { is_active: active });
+        return;
+      }
+      await setChallengeActive(row.challengeId, active, scopeHackathonId());
+    });
   }
 
   async function bulkDelete() {
-    const ids = selectedRows.map((r) => r.challengeId);
     const ok = await confirm({
       title: "Delete challenges",
-      message: `Delete ${ids.length} selected challenge(s)? This soft-deletes them.`,
+      message: `Delete ${selectedRows.length} selected challenge(s)? This soft-deletes them.`,
       confirmLabel: "Delete",
       destructive: true,
     });
     if (!ok) {
       return;
     }
-    void runBulk("Delete", ids, (id) =>
-      deleteChallenge(id, scopeHackathonId()).then(() => undefined),
-    );
+    void runBulk("Delete", selectedRows, async (row) => {
+      if (row.kind === "ad") {
+        await deleteAdChallenge(row.challengeId);
+        return;
+      }
+      await deleteChallenge(row.challengeId, scopeHackathonId());
+    });
   }
 
   function buildPlayingMap(ids: string[]) {
     const map: Record<string, string[]> = {};
     for (const id of ids) {
-      const row = rows.find((r) => r.challengeId === id);
+      const row = rows.find(
+        (r) => r.kind === "ctf" && r.challengeId === id,
+      );
       const playing = [...(row?.playingHackathonIds || [])];
       if (
         !isAllScope &&
@@ -676,30 +798,39 @@ export function EventChallengesView({
   }
 
   function bulkAdd() {
+    const ctfSelected = selectedRows.filter((r) => r.kind === "ctf");
     if (!isAllScope) {
-      const ids = selectedRows.filter((r) => !r.isAdded).map((r) => r.challengeId);
+      const ids = ctfSelected.filter((r) => !r.isAdded).map((r) => r.challengeId);
       if (ids.length === 0) {
-        setError("No selected challenges are available to add to playing.");
+        setError(
+          "No selected CTF challenges are available to add to playing. A&D templates are not added to CTF rosters.",
+        );
         return;
       }
-      void runBulk("Add to playing", ids, (id) =>
-        addPlayingChallenges(activeId, [id]).then(() => undefined),
+      void runBulk(
+        "Add to playing",
+        ctfSelected.filter((r) => !r.isAdded),
+        (row) =>
+          addPlayingChallenges(activeId, [row.challengeId]).then(() => undefined),
       );
       return;
     }
-    const ids = selectedRows.map((r) => r.challengeId);
+    const ids = ctfSelected.map((r) => r.challengeId);
     if (ids.length === 0) {
-      setError("Select at least one challenge to add to playing.");
+      setError(
+        "Select at least one CTF challenge to add to playing. A&D templates are not added to CTF rosters.",
+      );
       return;
     }
     setAttachTarget({
       challengeIds: ids,
-      label: ids.length === 1 ? selectedRows[0]?.name : undefined,
+      label: ids.length === 1 ? ctfSelected[0]?.name : undefined,
       playingByChallengeId: buildPlayingMap(ids),
     });
   }
 
   function openAttachOne(row: Row) {
+    if (row.kind !== "ctf") return;
     setAttachTarget({
       challengeIds: [row.challengeId],
       label: row.name,
@@ -709,49 +840,49 @@ export function EventChallengesView({
 
   async function bulkRemoveFromEvent() {
     if (isAllScope) return;
-    const ids = selectedRows.filter((r) => r.isAdded).map((r) => r.challengeId);
-    if (ids.length === 0) {
-      setError("No selected challenges are on the playing roster to remove.");
+    const toRemove = selectedRows.filter((r) => r.kind === "ctf" && r.isAdded);
+    if (toRemove.length === 0) {
+      setError("No selected CTF challenges are on the playing roster to remove.");
       return;
     }
     const ok = await confirm({
       title: "Remove from playing",
-      message: `Remove ${ids.length} challenge(s) from this event's playing roster?`,
+      message: `Remove ${toRemove.length} challenge(s) from this event's playing roster?`,
       confirmLabel: "Remove",
       destructive: true,
     });
     if (!ok) {
       return;
     }
-    void runBulk("Remove from playing", ids, (id) =>
-      removePlayingChallenge(activeId, id).then(() => undefined),
+    void runBulk("Remove from playing", toRemove, (row) =>
+      removePlayingChallenge(activeId, row.challengeId).then(() => undefined),
     );
   }
 
   function toggleSelectAllVisible() {
-    const ids = pageRows.map((r) => r.challengeId);
+    const keys = pageRows.map((r) => r.rowKey);
     const allSelected =
-      ids.length > 0 && ids.every((id) => selectedKeys.has(id));
+      keys.length > 0 && keys.every((id) => selectedKeys.has(id));
     if (allSelected) {
       setSelectedKeys((prev) => {
         const next = new Set(prev);
-        for (const id of ids) next.delete(id);
+        for (const id of keys) next.delete(id);
         return next;
       });
       return;
     }
     setSelectedKeys((prev) => {
       const next = new Set(prev);
-      for (const id of ids) next.add(id);
+      for (const id of keys) next.add(id);
       return next;
     });
   }
 
-  function toggleSelectOne(id: string) {
+  function toggleSelectOne(key: string) {
     setSelectedKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }
@@ -768,48 +899,69 @@ export function EventChallengesView({
       });
       return;
     }
+    // Platform operators can create A&D templates from All challenges.
+    // Event-only admins still need a hackathon for CTF creates.
     if (!isPlatformOperator && isAllScope) {
       await alert({
         title: "Select an event",
         message:
-          "Select an assigned hackathon — challenges can only be created inside your events.",
+          "Select an assigned hackathon — CTF challenges can only be created inside your events.",
         variant: "warning",
       });
       return;
     }
     setEditingChallengeId(null);
-    setShowCreate(true);
+    setEditingAdChallengeId(null);
+    setShowTypePicker(true);
   }
 
-  function openEdit(challengeId: string) {
-    setEditingChallengeId(challengeId);
-    setShowCreate(true);
+  function openEdit(row: Row) {
+    if (row.kind === "ad") {
+      setEditingAdChallengeId(row.challengeId);
+      setShowAdCreate(true);
+      return;
+    }
+    setEditingChallengeId(row.challengeId);
+    setShowCtfCreate(true);
   }
 
-  function openDetail(challengeId: string) {
-    setDetailChallengeId(challengeId);
+  function openDetail(row: Row) {
+    if (row.kind === "ad") {
+      openEdit(row);
+      return;
+    }
+    setDetailChallengeId(row.challengeId);
   }
 
   function closeDetail() {
     setDetailChallengeId(null);
   }
 
-  function closeModal() {
-    setShowCreate(false);
+  function closeCtfModal() {
+    setShowCtfCreate(false);
     setEditingChallengeId(null);
   }
 
-  function onRowDoubleClick(row: Row) {
-    if (isAllScope || row.isAdded || busyId) return;
-    void addChallenge(row.challengeId);
+  function closeAdModal() {
+    setShowAdCreate(false);
+    setEditingAdChallengeId(null);
   }
 
-  const addedCount = rows.filter((r) => r.isAdded).length;
-  const notAddedCount = rows.length - addedCount;
+  function onRowDoubleClick(row: Row) {
+    if (row.kind !== "ctf") return;
+    if (isAllScope || row.isAdded || busyId) return;
+    void addChallenge(row);
+  }
+
+  const ctfRows = rows.filter((r) => r.kind === "ctf");
+  const adRows = rows.filter((r) => r.kind === "ad");
+  const addedCount = ctfRows.filter((r) => r.isAdded).length;
+  const notAddedCount = ctfRows.length - addedCount;
 
   const hasActiveFilters =
     Boolean(search.trim()) ||
     Boolean(focusId) ||
+    kindFilter !== "all" ||
     membership !== "all" ||
     Boolean(categoryFilter) ||
     Boolean(difficultyFilter) ||
@@ -843,6 +995,10 @@ export function EventChallengesView({
         footer={
           <ListPageStats>
             <ListPageStat label="Total" value={rows.length} />
+            <ListPageStatsDot />
+            <ListPageStat label="CTF" value={ctfRows.length} />
+            <ListPageStatsDot />
+            <ListPageStat label="A&D" value={adRows.length} tone="accent" />
             <ListPageStatsDot />
             <ListPageStat label="Shown" value={pageRows.length} />
             {!isAllScope ? (
@@ -897,6 +1053,16 @@ export function EventChallengesView({
           onChange={setSearch}
           placeholder="Name, category, type…"
         />
+
+        <FilterSelect
+          label="Kind"
+          value={kindFilter}
+          onChange={(v) => setKindFilter(v as KindFilter)}
+        >
+          <option value="all">All</option>
+          <option value="ctf">CTF</option>
+          <option value="ad">Attack &amp; Defense</option>
+        </FilterSelect>
 
         {!isAllScope ? (
           <FilterSelect
@@ -981,12 +1147,36 @@ export function EventChallengesView({
         </div>
       </StickyToolbar>
 
+      <ChallengeTypePickerModal
+        open={showTypePicker}
+        onClose={() => setShowTypePicker(false)}
+        allowAd={isPlatformOperator}
+        onPick={(kind) => {
+          setShowTypePicker(false);
+          if (kind === "ad") {
+            setEditingAdChallengeId(null);
+            setShowAdCreate(true);
+            return;
+          }
+          setEditingChallengeId(null);
+          setShowCtfCreate(true);
+        }}
+      />
+
       <ChallengeCreateModal
-        open={showCreate}
-        onClose={closeModal}
+        open={showCtfCreate}
+        onClose={closeCtfModal}
         onSaved={() => void load()}
         hackathonId={scopeHackathonId()}
         challengeId={editingChallengeId}
+      />
+
+      <AdChallengeCreateModal
+        open={showAdCreate}
+        onClose={closeAdModal}
+        onSaved={() => void load()}
+        canWrite={isPlatformOperator}
+        challengeId={editingAdChallengeId}
       />
 
       <AttachChallengeModal
@@ -1008,7 +1198,14 @@ export function EventChallengesView({
         onClose={closeDetail}
         challengeId={detailChallengeId}
         hackathonId={scopeHackathonId()}
-        onEdit={openEdit}
+        onEdit={(id) => {
+          const row = rows.find((r) => r.kind === "ctf" && r.challengeId === id);
+          if (row) openEdit(row);
+          else {
+            setEditingChallengeId(id);
+            setShowCtfCreate(true);
+          }
+        }}
       />
 
       {info ? (
@@ -1073,7 +1270,7 @@ export function EventChallengesView({
       />
 
       {isLoading ? (
-        <TableSkeleton columns={11} rows={10} selectable />
+        <TableSkeleton columns={12} rows={10} selectable />
       ) : filtered.length === 0 ? (
         <div className="rounded-[var(--radius)] border border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-10 text-center text-sm text-[var(--text-muted)]">
           {catalogLimited && !hasActiveFilters
@@ -1092,22 +1289,23 @@ export function EventChallengesView({
                     aria-label="Select all challenges"
                     checked={
                       pageRows.length > 0 &&
-                      pageRows.every((r) => selectedKeys.has(r.challengeId))
+                      pageRows.every((r) => selectedKeys.has(r.rowKey))
                     }
                     ref={(el) => {
                       if (!el) return;
                       const some = pageRows.some((r) =>
-                        selectedKeys.has(r.challengeId),
+                        selectedKeys.has(r.rowKey),
                       );
                       const all =
                         pageRows.length > 0 &&
-                        pageRows.every((r) => selectedKeys.has(r.challengeId));
+                        pageRows.every((r) => selectedKeys.has(r.rowKey));
                       el.indeterminate = some && !all;
                     }}
                     onChange={toggleSelectAllVisible}
                   />
                 </th>
                 <th className="px-4 py-3">Challenge</th>
+                <th className="px-4 py-3">Kind</th>
                 <th className="px-4 py-3">Meta</th>
                 <th className="px-4 py-3">Delivery</th>
                 <th className="px-4 py-3">Active</th>
@@ -1124,11 +1322,11 @@ export function EventChallengesView({
             <tbody>
               {pageRows.map((row) => (
                 <tr
-                  key={row.challengeId}
+                  key={row.rowKey}
                   onDoubleClick={() => onRowDoubleClick(row)}
-                  data-selected={selectedKeys.has(row.challengeId) ? "true" : undefined}
+                  data-selected={selectedKeys.has(row.rowKey) ? "true" : undefined}
                   className={`border-b border-[var(--border)] last:border-b-0 ${
-                    selectedKeys.has(row.challengeId)
+                    selectedKeys.has(row.rowKey)
                       ? "bg-[var(--accent-muted)]/30"
                       : ""
                   } hover:bg-[var(--surface-raised)]/50`}
@@ -1137,8 +1335,8 @@ export function EventChallengesView({
                     <input
                       type="checkbox"
                       aria-label={`Select ${row.name}`}
-                      checked={selectedKeys.has(row.challengeId)}
-                      onChange={() => toggleSelectOne(row.challengeId)}
+                      checked={selectedKeys.has(row.rowKey)}
+                      onChange={() => toggleSelectOne(row.rowKey)}
                       onClick={(e) => e.stopPropagation()}
                     />
                   </td>
@@ -1147,24 +1345,50 @@ export function EventChallengesView({
                       {row.name}
                     </div>
                   </td>
+                  <td className="px-4 py-3">
+                    {row.kind === "ad" ? (
+                      <Badge tone="warning">A&amp;D</Badge>
+                    ) : (
+                      <Badge>CTF</Badge>
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
-                    {[row.category, row.difficulty, row.typeName]
-                      .filter(Boolean)
-                      .join(" · ") || "—"}
+                    {row.kind === "ad"
+                      ? [
+                          row.adServiceCount != null
+                            ? `${row.adServiceCount} services`
+                            : null,
+                          row.adMachineCount != null
+                            ? `${row.adMachineCount} instances`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "A&D template"
+                      : [row.category, row.difficulty, row.typeName]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1">
-                      {row.isDynamic == null ? null : row.isDynamic ? (
-                        <Badge tone="warning">Dynamic</Badge>
+                      {row.kind === "ad" ? (
+                        <Badge tone="success">VM template</Badge>
                       ) : (
-                        <Badge>Static</Badge>
+                        <>
+                          {row.isDynamic == null ? null : row.isDynamic ? (
+                            <Badge tone="warning">Dynamic</Badge>
+                          ) : (
+                            <Badge>Static</Badge>
+                          )}
+                          {row.hasVm == null ? null : row.hasVm ? (
+                            <Badge tone="success">VM</Badge>
+                          ) : (
+                            <Badge>Non-VM</Badge>
+                          )}
+                          {row.isDynamic == null && row.hasVm == null
+                            ? "—"
+                            : null}
+                        </>
                       )}
-                      {row.hasVm == null ? null : row.hasVm ? (
-                        <Badge tone="success">VM</Badge>
-                      ) : (
-                        <Badge>Non-VM</Badge>
-                      )}
-                      {row.isDynamic == null && row.hasVm == null ? "—" : null}
                     </div>
                   </td>
                   <td className="px-4 py-3">
@@ -1190,22 +1414,26 @@ export function EventChallengesView({
                     {formatCreatedAt(row.createdAt)}
                   </td>
                   <td className="px-4 py-3 min-w-[10rem] max-w-[16rem]">
-                    <PlayingInChips
-                      events={row.playingIn}
-                      busy={busyId === row.challengeId}
-                      emptyLabel="Not on any playing roster"
-                      onRemove={(hackathonId) =>
-                        void removePlayingAssociation(
-                          row.challengeId,
-                          hackathonId,
-                          row.name,
-                        )
-                      }
-                    />
+                    {row.kind === "ad" ? (
+                      <span className="text-xs text-[var(--text-muted)]">
+                        A&amp;D template (not on CTF roster)
+                      </span>
+                    ) : (
+                      <PlayingInChips
+                        events={row.playingIn}
+                        busy={busyId === row.rowKey}
+                        emptyLabel="Not on any playing roster"
+                        onRemove={(hackathonId) =>
+                          void removePlayingAssociation(row, hackathonId)
+                        }
+                      />
+                    )}
                   </td>
                   {!isAllScope ? (
                     <td className="px-4 py-3">
-                      {row.isAdded ? (
+                      {row.kind === "ad" ? (
+                        <span className="text-xs text-[var(--text-muted)]">—</span>
+                      ) : row.isAdded ? (
                         <Badge tone="success">Added</Badge>
                       ) : (
                         <Badge tone="warning">Not added</Badge>
@@ -1219,62 +1447,68 @@ export function EventChallengesView({
                         {
                           id: "view",
                           label: "View",
-                          onClick: () => openDetail(row.challengeId),
+                          onClick: () => openDetail(row),
                         },
                         {
                           id: "edit",
                           label: "Edit",
-                          disabled: busyId === row.challengeId,
-                          onClick: () => openEdit(row.challengeId),
+                          disabled:
+                            busyId === row.rowKey ||
+                            (row.kind === "ad" && !isPlatformOperator),
+                          onClick: () => openEdit(row),
                         },
                         {
                           id: "toggle",
                           label: row.isActive === true ? "Deactivate" : "Activate",
-                          disabled: busyId === row.challengeId,
+                          disabled:
+                            busyId === row.rowKey ||
+                            (row.kind === "ad" && !isPlatformOperator),
                           onClick: () => void toggleActive(row),
                         },
                         {
                           id: "delete",
                           label: "Delete",
-                          disabled: busyId === row.challengeId,
+                          disabled:
+                            busyId === row.rowKey ||
+                            (row.kind === "ad" && !isPlatformOperator),
                           destructive: true,
                           onClick: () => void removeChallenge(row),
                         },
-                        {
-                          id: "add-hackathons",
-                          label: "Add to playing…",
-                          disabled: busyId === row.challengeId,
-                          onClick: () => openAttachOne(row),
-                        },
-                        ...(!isAllScope
-                          ? row.isAdded
-                            ? [
-                                {
-                                  id: "remove-playing",
-                                  label:
-                                    busyId === row.challengeId
-                                      ? "Removing…"
-                                      : "Remove from playing",
-                                  disabled: busyId === row.challengeId,
-                                  onClick: () =>
-                                    void removeFromPlaying(
-                                      row.challengeId,
-                                      row.name,
-                                    ),
-                                },
-                              ]
-                            : [
-                                {
-                                  id: "add",
-                                  label:
-                                    busyId === row.challengeId
-                                      ? "Adding…"
-                                      : "Add to playing",
-                                  disabled: busyId === row.challengeId,
-                                  onClick: () =>
-                                    void addChallenge(row.challengeId),
-                                },
-                              ]
+                        ...(row.kind === "ctf"
+                          ? [
+                              {
+                                id: "add-hackathons",
+                                label: "Add to playing…",
+                                disabled: busyId === row.rowKey,
+                                onClick: () => openAttachOne(row),
+                              },
+                              ...(!isAllScope
+                                ? row.isAdded
+                                  ? [
+                                      {
+                                        id: "remove-playing",
+                                        label:
+                                          busyId === row.rowKey
+                                            ? "Removing…"
+                                            : "Remove from playing",
+                                        disabled: busyId === row.rowKey,
+                                        onClick: () =>
+                                          void removeFromPlaying(row),
+                                      },
+                                    ]
+                                  : [
+                                      {
+                                        id: "add",
+                                        label:
+                                          busyId === row.rowKey
+                                            ? "Adding…"
+                                            : "Add to playing",
+                                        disabled: busyId === row.rowKey,
+                                        onClick: () => void addChallenge(row),
+                                      },
+                                    ]
+                                : []),
+                            ]
                           : []),
                       ]}
                     />

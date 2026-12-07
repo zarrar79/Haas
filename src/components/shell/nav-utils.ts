@@ -93,7 +93,16 @@ export function resolveEventWorkspaceNavigation(
 ): string {
   const sectionMatch = pathname.match(/^\/events\/(?:current|[^/]+)\/(.+)$/);
   if (sectionMatch?.[1]) {
-    return `/events/${hackathonId}/${sectionMatch[1]}`;
+    let section = sectionMatch[1];
+    // Record ids belong to the previous hackathon: a KOTH session or user
+    // detail would 404 under the new one, so land on that section's list.
+    const koth = section.match(/^koth\/([^/]+)/);
+    if (koth && !["schedule", "leaderboard"].includes(koth[1])) {
+      section = "koth";
+    } else if (/^users\/[^/]+/.test(section)) {
+      section = "members";
+    }
+    return `/events/${hackathonId}/${section}`;
   }
   return `/events/${hackathonId}`;
 }

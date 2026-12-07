@@ -4,6 +4,9 @@ type RouteContext = {
   params: Promise<{ path: string[] }>;
 };
 
+/** AD machine spawn can block up to ~300s waiting for VMI phase=Running. */
+export const maxDuration = 330;
+
 /**
  * Catch-all HaaS BFF proxy.
  * Browser:  /api/haas/<any/path>

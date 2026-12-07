@@ -615,16 +615,16 @@ export function ChallengeCreateModal({
       open={open}
       onClose={handleClose}
       panelClassName="max-w-3xl"
-      ariaLabel={isEdit ? "Edit challenge" : "Create challenge"}
+      ariaLabel={isEdit ? "Edit CTF challenge" : "Create CTF challenge"}
     >
         <div className="border-b border-[var(--border)] px-5 py-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                {isEdit ? "Edit challenge" : "Add challenge"}
+                {isEdit ? "Edit CTF challenge" : "Add CTF challenge"}
               </p>
               <h2 className="mt-1 text-lg font-semibold text-[var(--text)]">
-                {isEdit ? "Edit challenge" : "Create challenge"}
+                {isEdit ? "Edit CTF challenge" : "Create CTF challenge"}
               </h2>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
                 {createHackathonId
@@ -1163,7 +1163,7 @@ export function ChallengeCreateModal({
                     : "Creating…"
                   : isEdit
                     ? "Save changes"
-                    : "Create challenge"}
+                    : "Create CTF challenge"}
               </Button>
             )}
           </div>
