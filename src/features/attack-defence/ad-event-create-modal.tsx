@@ -22,10 +22,13 @@ import {
   listPlatformTeams,
   type EventTeam,
 } from "@/features/teams/team-api";
+import { patchPlaying } from "@/features/settings/settings-api";
 
 type AssignMode = "random" | "manual";
 
 type Props = {
+  /** Owning event: the A&D event is linked to it and only its teams are offered. */
+  hackathonId: string;
   open: boolean;
   onClose: () => void;
   onCreated: (event: AdEvent) => void;
@@ -53,12 +56,18 @@ function buildRandomAssignments(
   return map;
 }
 
-export function AdEventCreateModal({ open, onClose, onCreated }: Props) {
+export function AdEventCreateModal({
+  hackathonId,
+  open,
+  onClose,
+  onCreated,
+}: Props) {
   const [name, setName] = useState("AD Event");
   const [description, setDescription] = useState("");
   const [totalRounds, setTotalRounds] = useState("10");
   const [roundDurationSec, setRoundDurationSec] = useState("720");
-  const [uptimeInterval, setUptimeInterval] = useState("3");
+  const [uptimeInterval, setUptimeInterval] = useState("5");
+  const [directInterval, setDirectInterval] = useState("30");
   const [globalNamespace, setGlobalNamespace] = useState("");
   const [namespaceOptions, setNamespaceOptions] = useState<string[]>([]);
 
@@ -78,7 +87,7 @@ export function AdEventCreateModal({ open, onClose, onCreated }: Props) {
     setError(null);
     setLoadingLists(true);
     void Promise.all([
-      listPlatformTeams({ is_active: "true" }),
+      listPlatformTeams({ is_active: "true", hackathon: hackathonId }),
       listAdChallenges({ is_active: "true" }),
       listAdNamespaces({ is_active: "true" }),
       listAdEvents({ is_active: "true" }),
@@ -101,7 +110,7 @@ export function AdEventCreateModal({ open, onClose, onCreated }: Props) {
         setError(err instanceof Error ? err.message : "Failed to load teams/challenges");
       })
       .finally(() => setLoadingLists(false));
-  }, [open]);
+  }, [open, hackathonId]);
 
   useEffect(() => {
     setManualMap((prev) => {
@@ -179,10 +188,13 @@ export function AdEventCreateModal({ open, onClose, onCreated }: Props) {
         description,
         total_rounds: Math.max(1, Number(totalRounds) || 10),
         round_duration_sec: Math.max(1, Number(roundDurationSec) || 720),
-        uptime_check_interval_sec: Math.max(1, Number(uptimeInterval) || 3),
+        uptime_check_interval_sec: Math.max(1, Number(uptimeInterval) || 5),
+        direct_check_interval_sec: Number(directInterval) || 30,
         global_namespace: globalNamespace.trim() || undefined,
         status: "draft",
       });
+      // Attach to the event first so pairing below is validated against its teams.
+      await patchPlaying(hackathonId, { attackDefense: { id: event.id } });
       const playing = await createAdPlaying({
         event: event.id,
         is_open: true,
@@ -279,6 +291,14 @@ export function AdEventCreateModal({ open, onClose, onCreated }: Props) {
             onChange={(e) => setUptimeInterval(e.target.value)}
             disabled={busy}
           />
+          <TextField
+            label="Direct check interval (sec)"
+            type="number"
+            min={30}
+            value={directInterval}
+            onChange={(e) => setDirectInterval(e.target.value)}
+            disabled={busy}
+          />
         </div>
         <TextField
           label="Description"
@@ -294,7 +314,7 @@ export function AdEventCreateModal({ open, onClose, onCreated }: Props) {
             </p>
             <div className="max-h-56 space-y-1 overflow-y-auto rounded-[var(--radius)] border border-[var(--border)] p-2">
               {teams.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">No teams found.</p>
+                <p className="text-xs text-[var(--text-muted)]">No teams in this event yet — you can add them later from Playings → Create team.</p>
               ) : (
                 teams.map((team) => (
                   <label

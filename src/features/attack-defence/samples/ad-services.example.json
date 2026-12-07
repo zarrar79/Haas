@@ -1,0 +1,60 @@
+{
+  "services": [
+    {
+      "id": "S01",
+      "name": "Workforce identity",
+      "category": "HTTP",
+      "public_port": 29452,
+      "entitled": { "type": "ed25519", "role": "auditor" }
+    },
+    {
+      "id": "S02",
+      "name": "Partner exchange",
+      "category": "HTTP",
+      "public_port": 58401,
+      "entitled": { "type": "password", "role": "vendor liaison" }
+    },
+    {
+      "id": "S03",
+      "name": "Maintenance planning",
+      "category": "HTTP",
+      "public_port": 42234,
+      "entitled": { "type": "password", "role": "planner" }
+    },
+    {
+      "id": "S04",
+      "name": "Engineering records",
+      "category": "TCP",
+      "public_port": 21147,
+      "entitled": { "type": "client-cert", "role": "engineer" }
+    },
+    {
+      "id": "S05",
+      "name": "Dispatch link",
+      "category": "TCP",
+      "public_port": 50424,
+      "entitled": { "type": "ed25519", "role": "dispatcher" }
+    },
+    {
+      "id": "S06",
+      "name": "Station ops gateway",
+      "category": "TCP",
+      "public_port": 34117,
+      "entitled": null
+    },
+    {
+      "id": "S07",
+      "name": "Commissioning portal",
+      "category": "HTTP",
+      "public_port": 35460,
+      "entitled": { "type": "password", "role": "commissioner" }
+    },
+    {
+      "id": "S08",
+      "name": "Recovery vault",
+      "category": "HTTP",
+      "public_port": 55692,
+      "entitled": { "type": "ed25519", "role": "recovery officer" }
+    }
+  ]
+}

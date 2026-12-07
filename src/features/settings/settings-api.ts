@@ -40,6 +40,8 @@ export type PlayingModes = {
 };
 
 export type ModeSchedulePatch = {
+  /** A&D: link this ad.AdEvent to the event (PlayingHackathon.attack_defense). */
+  id?: string;
   start?: string | null;
   end?: string | null;
   enabled?: boolean;

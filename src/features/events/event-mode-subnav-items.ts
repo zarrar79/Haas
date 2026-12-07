@@ -1,3 +1,8 @@
+import {
+  AD_EVENT_SECTIONS,
+  buildAdEventSectionHref,
+} from "@/features/attack-defence/ad-nav";
+
 export type ModeSubnavItem = {
   id: string;
   label: string;
@@ -34,6 +39,9 @@ export function kothSubnavItems(hackathonId: string): ModeSubnavItem[] {
 }
 
 export function adSubnavItems(hackathonId: string): ModeSubnavItem[] {
-  const base = `/events/${hackathonId}/ad`;
-  return [{ id: "window", label: "Play window", href: base }];
+  return AD_EVENT_SECTIONS.map((section) => ({
+    id: section.id,
+    label: section.label,
+    href: buildAdEventSectionHref(hackathonId, section.id),
+  }));
 }
