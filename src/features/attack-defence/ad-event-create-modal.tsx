@@ -9,6 +9,7 @@ import { ModalShell } from "@/components/ui/modal-shell";
 import { TextField } from "@/components/ui/text-field";
 import { NamespacePicker } from "@/features/attack-defence/ad-detail-panels";
 import {
+  cleanAdFlagPrefix,
   createAdEvent,
   createAdPlaying,
   createAdPlayingTeam,
@@ -68,6 +69,7 @@ export function AdEventCreateModal({
   const [roundDurationSec, setRoundDurationSec] = useState("720");
   const [uptimeInterval, setUptimeInterval] = useState("5");
   const [directInterval, setDirectInterval] = useState("30");
+  const [flagPrefix, setFlagPrefix] = useState("");
   const [globalNamespace, setGlobalNamespace] = useState("");
   const [namespaceOptions, setNamespaceOptions] = useState<string[]>([]);
 
@@ -188,8 +190,11 @@ export function AdEventCreateModal({
         description,
         total_rounds: Math.max(1, Number(totalRounds) || 10),
         round_duration_sec: Math.max(1, Number(roundDurationSec) || 720),
-        uptime_check_interval_sec: Math.max(1, Number(uptimeInterval) || 5),
-        direct_check_interval_sec: Number(directInterval) || 30,
+        rules: {
+          uptime_check_interval_sec: Math.max(1, Number(uptimeInterval) || 5),
+          direct_check_interval_sec: Number(directInterval) || 30,
+        },
+        flag_prefix: flagPrefix.trim(),
         global_namespace: globalNamespace.trim() || undefined,
         status: "draft",
       });
@@ -299,6 +304,26 @@ export function AdEventCreateModal({
             onChange={(e) => setDirectInterval(e.target.value)}
             disabled={busy}
           />
+          <TextField
+            label="Flag prefix"
+            name="flag_prefix"
+            value={flagPrefix}
+            onChange={(e) => setFlagPrefix(e.target.value)}
+            placeholder="Inherit event flag format"
+            maxLength={64}
+            disabled={busy}
+          />
+          <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-3">
+            <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+              Flag preview
+            </p>
+            <p className="mt-2 break-all font-mono text-sm text-[var(--text)]">
+              {`${cleanAdFlagPrefix(flagPrefix) || "Event flag format "}{a1b2c3…}`}
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Blank uses the event&apos;s flag format (Settings tab).
+            </p>
+          </div>
         </div>
         <TextField
           label="Description"
@@ -314,7 +339,7 @@ export function AdEventCreateModal({
             </p>
             <div className="max-h-56 space-y-1 overflow-y-auto rounded-[var(--radius)] border border-[var(--border)] p-2">
               {teams.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">No teams in this event yet — you can add them later from Playings → Create team.</p>
+                <p className="text-xs text-[var(--text-muted)]">No teams in this event yet — you can add them later from the event Teams page.</p>
               ) : (
                 teams.map((team) => (
                   <label

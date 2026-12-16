@@ -12,7 +12,7 @@ import {
   FormTextarea,
 } from "@/components/ui/form-fields";
 import { TextField } from "@/components/ui/text-field";
-import { FormSkeleton } from "@/components/ui/skeleton";
+import { PageLoader } from "@/components/ui/loader";
 import { listReferers, type RefererItem } from "@/features/catalog/catalog-api";
 import {
   getRefererRegistrationGate,
@@ -143,7 +143,7 @@ export function SystemRefererGateView() {
   }
 
   if (isLoading) {
-    return <FormSkeleton fields={8} />;
+    return <PageLoader label="Loading referer gate…" variant="form" />;
   }
 
   const emailLines = allowedEmails

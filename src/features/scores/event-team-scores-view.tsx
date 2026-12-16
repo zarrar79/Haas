@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyableText } from "@/components/ui/copyable-text";
@@ -150,6 +151,12 @@ export function EventTeamScoresView({
   }
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading team scores…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow={eyebrow}
@@ -261,6 +268,13 @@ export function EventTeamScoresView({
             ),
           },
           {
+            key: "correct_answer",
+            header: "Correct answer",
+            render: (r) => (
+              <CopyableText value={r.correct_answer} maxWidthClass="max-w-[160px]" />
+            ),
+          },
+          {
             key: "validity",
             header: "Valid",
             render: (r) =>
@@ -286,6 +300,13 @@ export function EventTeamScoresView({
               <span className="text-xs text-[var(--text-muted)]">
                 {r.bonus_score ?? 0} / {r.first_blood_score ?? 0}
               </span>
+            ),
+          },
+          {
+            key: "xp_awarded",
+            header: "XP awarded",
+            render: (r) => (
+              <span className="font-mono text-sm">{String(r.xp_awarded ?? 0)}</span>
             ),
           },
           {
@@ -346,5 +367,6 @@ export function EventTeamScoresView({
         onSaved={() => void load()}
       />
     </div>
+    </PageGate>
   );
 }

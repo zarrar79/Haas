@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormCheckbox, FormTextarea } from "@/components/ui/form-fields";
-import { FormSkeleton } from "@/components/ui/skeleton";
+import { PageLoader } from "@/components/ui/loader";
 import {
   getPlatformSettings,
   patchPlatformSettings,
@@ -160,7 +160,7 @@ export function SystemPlatformSettingsView() {
   }
 
   if (isLoading) {
-    return <FormSkeleton fields={4} />;
+    return <PageLoader label="Loading platform settings…" variant="form" />;
   }
 
   return (

@@ -16,6 +16,9 @@ import {
   SheetChipSelect,
   type ChipOption,
 } from "@/components/ui/sheet-chip-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PageLoader } from "@/components/ui/loader";
+import { TableSkeleton } from "@/components/ui/skeleton";
 import { TextField } from "@/components/ui/text-field";
 import { usePlatformDialog } from "@/components/ui/platform-dialog-provider";
 import {
@@ -574,6 +577,10 @@ export function SystemChangeLogView() {
     }
   }
 
+  if (isLoading && rows.length === 0) {
+    return <PageLoader label="Loading change log…" variant="table" />;
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -644,18 +651,17 @@ export function SystemChangeLogView() {
       <div className="grid gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="block text-sm">
           <span className="mb-1 block text-[var(--text-muted)]">Status</span>
-          <select
-            className="w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+          <SearchableSelect
+            options={[
+              { value: "", label: "All" },
+              ...statusOptions.map((s) => ({ value: s, label: s })),
+            ]}
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="">All</option>
-            {statusOptions.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+            onChange={setStatusFilter}
+            placeholder="All"
+            searchPlaceholder="Search status…"
+            minWidthClass="w-full"
+          />
         </label>
         <TextField
           label="Search"
@@ -840,11 +846,8 @@ export function SystemChangeLogView() {
               })}
               {isLoading ? (
                 <tr>
-                  <td
-                    colSpan={COLUMNS.length + 1}
-                    className="px-3 py-8 text-center text-sm text-[var(--text-muted)]"
-                  >
-                    Loading sheet…
+                  <td colSpan={COLUMNS.length + 1} className="p-0">
+                    <TableSkeleton columns={COLUMNS.length} rows={6} />
                   </td>
                 </tr>
               ) : null}

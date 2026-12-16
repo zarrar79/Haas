@@ -1,3 +1,5 @@
+"use client";
+
 import type {
   InputHTMLAttributes,
   ReactNode,
@@ -6,6 +8,10 @@ import type {
 } from "react";
 
 import { FORM_CONTROL_CLASS } from "@/components/ui/form-control";
+import {
+  optionsFromSelectChildren,
+  SearchableSelect,
+} from "@/components/ui/searchable-select";
 
 const LABEL_CLASS =
   "flex flex-col gap-1.5 text-sm text-[var(--text-muted)]";
@@ -49,18 +55,38 @@ export function FormSelect({
   controlClassName = "",
   required,
   children,
+  value,
+  disabled,
   ...props
 }: FormSelectProps) {
+  const options = optionsFromSelectChildren(children);
+  const selected = value == null ? "" : String(value);
+  const placeholder =
+    options.find((o) => o.value === "")?.label ||
+    options[0]?.label ||
+    "Select…";
+
   return (
     <FieldLabel label={label} required={required} className={className}>
-      <select
-        className={`${FORM_CONTROL_CLASS} ${controlClassName}`.trim()}
-        required={required}
-        onChange={(e) => onChange(e.target.value)}
-        {...props}
-      >
-        {children}
-      </select>
+      <SearchableSelect
+        options={options}
+        value={selected}
+        onChange={onChange}
+        disabled={Boolean(disabled)}
+        placeholder={placeholder}
+        minWidthClass="w-full min-w-0"
+        triggerClassName={`${FORM_CONTROL_CLASS} ${controlClassName}`.trim()}
+      />
+      {/* Keep name/required for native form semantics when present. */}
+      {props.name ? (
+        <input
+          type="hidden"
+          name={props.name}
+          value={selected}
+          required={required}
+          disabled={disabled}
+        />
+      ) : null}
     </FieldLabel>
   );
 }

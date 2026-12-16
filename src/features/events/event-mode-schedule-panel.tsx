@@ -12,6 +12,10 @@ import {
   type ModeKey,
 } from "@/features/settings/playing-mode-schedule-board";
 import {
+  eventAllowsModeInfinite,
+  modeInfiniteBlockedMessage,
+} from "@/features/settings/finite-event-modes";
+import {
   getPlaying,
   patchPlaying,
   type ModeScheduleBlock,
@@ -131,10 +135,20 @@ export function EventModeSchedulePanel({
   }
 
   function setEventPatch(patch: Partial<NonNullable<PlayingState["event"]>>) {
-    setPlaying((prev) => ({
-      ...prev,
-      event: { ...(prev.event ?? {}), ...patch },
-    }));
+    setPlaying((prev) => {
+      const nextEvent = { ...(prev.event ?? {}), ...patch };
+      // Turning Event finite clears infinite flags on visible modes in the form.
+      if (patch.isInfinite === false) {
+        const modes = { ...(prev.modes ?? {}) };
+        for (const key of visibleModes) {
+          const block = modes[key];
+          if (!block) continue;
+          modes[key] = { ...block, isInfinite: false };
+        }
+        return { ...prev, event: nextEvent, modes };
+      }
+      return { ...prev, event: nextEvent };
+    });
   }
 
   function setEventDatetime(field: "start" | "end", localValue: string) {
@@ -144,10 +158,37 @@ export function EventModeSchedulePanel({
   async function save() {
     setError(null);
     setInfo(null);
+    const modes = playing.modes;
+    const event = playing.event;
+    const allowInfinite = eventAllowsModeInfinite(event);
+
+    if (!allowInfinite) {
+      if (visibleModes.includes("ctf") && modes?.ctf?.isInfinite) {
+        setError(modeInfiniteBlockedMessage("CTF"));
+        return;
+      }
+      if (
+        visibleModes.includes("koth") &&
+        (modes?.koth?.isInfinite ||
+          (Boolean(modes?.koth?.start) && !modes?.koth?.end))
+      ) {
+        setError(modeInfiniteBlockedMessage("KOTH"));
+        return;
+      }
+      if (
+        visibleModes.includes("attackDefense") &&
+        (modes?.attackDefense?.isInfinite ||
+          (Boolean(modes?.attackDefense?.start) &&
+            !modes?.attackDefense?.end))
+      ) {
+        setError(modeInfiniteBlockedMessage("Attack & Defense"));
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
-      const modes = playing.modes;
-      const event = playing.event;
+
       const body: Parameters<typeof patchPlaying>[1] = {};
       if (showEvent) {
         body.event = {
@@ -165,19 +206,41 @@ export function EventModeSchedulePanel({
         body.eventPaused = Boolean(event?.isPaused);
       }
       if (visibleModes.includes("ctf")) {
-        body.ctf = modePatchFromBlock(modes?.ctf ?? { enabled: true });
+        const ctf = modes?.ctf ?? { enabled: true };
+        body.ctf = modePatchFromBlock({
+          ...ctf,
+          isInfinite: allowInfinite ? Boolean(ctf.isInfinite) : false,
+        });
       }
       if (visibleModes.includes("koth")) {
+        const koth = modes?.koth;
         // Always send a koth block so backend can create/update the shared session.
         body.koth = {
-          ...(modePatchFromBlock(modes?.koth) ?? {}),
-          ...(modes?.koth?.sessionId
-            ? { sessionId: modes.koth.sessionId }
-            : {}),
+          ...(modePatchFromBlock(
+            koth
+              ? {
+                  ...koth,
+                  isInfinite: allowInfinite ? Boolean(koth.isInfinite) : false,
+                }
+              : undefined,
+          ) ?? {}),
+          ...(koth?.sessionId ? { sessionId: koth.sessionId } : {}),
         };
+        // Finite Event: never clear KOTH end (open-ended ≡ infinite).
+        if (!allowInfinite && body.koth && "end" in body.koth && !body.koth.end) {
+          delete body.koth.end;
+        }
       }
       if (visibleModes.includes("attackDefense")) {
-        body.attackDefense = modePatchFromBlock(modes?.attackDefense);
+        const ad = modes?.attackDefense;
+        body.attackDefense = modePatchFromBlock(
+          ad
+            ? {
+                ...ad,
+                isInfinite: allowInfinite ? Boolean(ad.isInfinite) : false,
+              }
+            : undefined,
+        );
       }
       const saved = await patchPlaying(hackathonId, body);
       setPlaying(saved);
@@ -195,12 +258,14 @@ export function EventModeSchedulePanel({
     <div
       className={`rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 ${className}`}
     >
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
             {title}
           </h2>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">{description}</p>
+          {description ? (
+            <p className="mt-1 text-sm text-[var(--text-muted)]">{description}</p>
+          ) : null}
         </div>
         {canWrite ? (
           <Button onClick={() => void save()} disabled={isSaving || isLoading}>

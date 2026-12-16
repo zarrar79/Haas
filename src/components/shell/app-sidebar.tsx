@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { BiChevronDown } from "react-icons/bi";
+import { BiChevronDown, BiSearch } from "react-icons/bi";
 
 import { AppBrandMark } from "@/components/shell/app-brand-mark";
 import { NavIcon } from "@/components/shell/nav-icon";
 import { AnimatedCollapsible } from "@/components/ui/animated-collapsible";
 import {
   filterNavSections,
+  filterNavSectionsByQuery,
   resolveNavHref,
 } from "@/components/shell/nav-utils";
 import { WorkspaceNavLink } from "@/components/shell/workspace-nav-link";
@@ -37,11 +38,24 @@ function resolveHref(href: string, id: string | null) {
   return resolveNavHref(href, id);
 }
 
+/** After expand animation settles, nudge scroll so subtabs aren't clipped. */
+function scrollNavGroupSubtabsIntoView(groupId: string) {
+  window.setTimeout(() => {
+    const group = document.querySelector(`[data-nav-group="${groupId}"]`);
+    if (!group) return;
+    group.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const links = group.querySelectorAll("a");
+    const last = links[links.length - 1];
+    last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, 380);
+}
+
 export function AppSidebar({
   isPlatformOperator = false,
   isEventOnlyAdmin = false,
 }: AppSidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { selectedHackathonId } = useSelectedEvent();
   const effectiveHackathonId = useEffectiveHackathonId();
   const workspaceHackathonId = effectiveHackathonId ?? selectedHackathonId;
@@ -50,18 +64,48 @@ export function AppSidebar({
   const { openSelectWorkspace } = useSelectWorkspace();
   const workspaceName = useHackathonDisplayName(workspaceHackathonId);
 
-  const sections = useMemo(
+  const [navQuery, setNavQuery] = useState("");
+
+  const allSections = useMemo(
     () => filterSections(isPlatformOperator, isEventOnlyAdmin),
     [isPlatformOperator, isEventOnlyAdmin],
   );
 
+  const sections = useMemo(
+    () => filterNavSectionsByQuery(allSections, navQuery),
+    [allSections, navQuery],
+  );
+
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    hackathons: true,
     "event-ctf": true,
     "event-koth": true,
     "event-ad": true,
+    "event-settings": false,
     system: false,
   });
+  const [currentHash, setCurrentHash] = useState("");
+
+  useEffect(() => {
+    const syncHash = () => setCurrentHash(window.location.hash);
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, [pathname]);
+
+  // While searching, expand every group that still has visible children.
+  useEffect(() => {
+    const q = navQuery.trim();
+    if (!q) return;
+    setOpenGroups((prev) => {
+      const next = { ...prev };
+      for (const section of sections) {
+        for (const item of section.items) {
+          if (item.children?.length) next[item.id] = true;
+        }
+      }
+      return next;
+    });
+  }, [navQuery, sections]);
 
   // Selecting a hackathon (event) expands its workspace: CTF, KOTH and A&D.
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
@@ -80,24 +124,49 @@ export function AppSidebar({
 
   useEffect(() => {
     // Keep the active mode umbrella expanded while browsing its tabs.
-    if (pathname.includes("/ctf")) {
-      setOpenGroups((prev) => ({ ...prev, "event-ctf": true }));
-    }
-    if (pathname.includes("/koth")) {
-      setOpenGroups((prev) => ({ ...prev, "event-koth": true }));
-    }
-    if (pathname.includes("/ad")) {
-      setOpenGroups((prev) => ({ ...prev, "event-ad": true }));
-    }
+    const next: Record<string, boolean> = {};
+    if (pathname.includes("/ctf")) next["event-ctf"] = true;
+    if (pathname.includes("/koth")) next["event-koth"] = true;
+    if (pathname.includes("/ad")) next["event-ad"] = true;
+    if (pathname.includes("/settings")) next["event-settings"] = true;
+    if (pathname.includes("/system")) next.system = true;
+    if (!Object.keys(next).length) return;
+    setOpenGroups((prev) => ({ ...prev, ...next }));
   }, [pathname]);
+
+  // When a route opens an expandable group, slide its subtabs into view.
+  const routeGroupId = useMemo(() => {
+    if (pathname.includes("/settings")) return "event-settings";
+    if (pathname.includes("/system")) return "system";
+    if (pathname.includes("/ctf")) return "event-ctf";
+    if (pathname.includes("/koth")) return "event-koth";
+    if (pathname.includes("/ad")) return "event-ad";
+    return null;
+  }, [pathname]);
+  const routeGroupOpen = routeGroupId
+    ? Boolean(openGroups[routeGroupId])
+    : false;
+
+  useEffect(() => {
+    if (!routeGroupId || !routeGroupOpen) return;
+    scrollNavGroupSubtabsIntoView(routeGroupId);
+  }, [pathname, routeGroupId, routeGroupOpen]);
 
   const isActive = (href?: string) => {
     if (!href) return false;
-    if (href === "/home") return pathname === href;
-    if (pathname === href) return true;
+    const hashIndex = href.indexOf("#");
+    const path = hashIndex >= 0 ? href.slice(0, hashIndex) : href;
+    const hash = hashIndex >= 0 ? href.slice(hashIndex + 1) : null;
+    if (path === "/home") return pathname === path;
+    if (pathname === path) {
+      if (hash) return currentHash.replace(/^#/, "") === hash;
+      return !currentHash || currentHash === "#";
+    }
     // Mode roots (/ctf, /koth, /ad) must not stay active on nested tabs.
-    if (/\/(ctf|koth|ad)$/.test(href)) return false;
-    return pathname.startsWith(`${href}/`);
+    if (/\/(ctf|koth|ad)$/.test(path)) return false;
+    // Event overview (/events/:id) must not stay active on nested workspace tabs.
+    if (/^\/events\/[^/]+$/.test(path)) return false;
+    return pathname.startsWith(`${path}/`);
   };
 
   function renderLink(item: NavItem, href: string, rawHref: string, isChild = false) {
@@ -114,6 +183,38 @@ export function AppSidebar({
         onNavigate={() => setMobileNavOpen(false)}
       />
     );
+  }
+
+  function isGroupActive(item: NavItem) {
+    return (
+      item.children?.some((child) => {
+        if (!child.href || child.href === "#" || child.section === "heading") {
+          return false;
+        }
+        return isActive(resolveHref(child.href, workspaceHackathonId));
+      }) ?? false
+    );
+  }
+
+  /** Shared expand/collapse for every sidebar umbrella (CTF, KOTH, A&D, Settings, System). */
+  function toggleNavGroup(item: NavItem) {
+    const currentlyOpen = Boolean(openGroups[item.id]);
+    const willOpen = !currentlyOpen;
+    setOpenGroups((prev) => ({ ...prev, [item.id]: willOpen }));
+
+    if (!willOpen) return;
+
+    scrollNavGroupSubtabsIntoView(item.id);
+
+    // Settings opens its first section when expanded; other groups only reveal subtabs.
+    if (item.id !== "event-settings") return;
+    const first = item.children?.[0];
+    if (!first?.href) return;
+    if (workspaceHackathonId) {
+      router.push(resolveHref(first.href, workspaceHackathonId));
+    } else {
+      openSelectWorkspace({ rawHref: first.href, label: first.label });
+    }
   }
 
   return (
@@ -135,11 +236,32 @@ export function AppSidebar({
         </span>
       </Link>
 
+      <label className="relative mb-3 block w-full shrink-0">
+        <span className="sr-only">Search navigation</span>
+        <BiSearch
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[1rem] text-[var(--sidebar-muted)]"
+          aria-hidden
+        />
+        <input
+          type="search"
+          value={navQuery}
+          onChange={(e) => setNavQuery(e.target.value)}
+          placeholder="Search tabs…"
+          autoComplete="off"
+          className="w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--sidebar-bg)] py-2 pl-9 pr-3 text-[0.8125rem] text-[var(--sidebar-text)] outline-none placeholder:text-[var(--sidebar-muted)] focus:border-[var(--sidebar-accent)]"
+        />
+      </label>
+
       <nav
         ref={navScrollRef}
         className={`flex min-h-0 flex-1 flex-col gap-6 overflow-x-hidden overflow-y-auto ${navScrollClass}`}
         aria-label="Admin navigation"
       >
+        {!sections.length ? (
+          <p className="px-3 text-[0.8125rem] text-[var(--sidebar-muted)]">
+            No tabs match “{navQuery.trim()}”.
+          </p>
+        ) : null}
         {sections.map((section) => (
           <div key={section.id}>
             <p className="mb-3 pl-3 text-[0.7rem] font-bold uppercase tracking-[0.12em] text-[var(--sidebar-section)]">
@@ -184,17 +306,23 @@ export function AppSidebar({
                   return renderLink(item, href, rawHref);
                 }
 
+                const groupActive = isGroupActive(item);
+
                 return (
-                  <div key={item.id} className="flex flex-col gap-0.5">
+                  <div
+                    key={item.id}
+                    data-nav-group={item.id}
+                    className="flex flex-col gap-0.5"
+                  >
                     <button
                       type="button"
-                      onClick={() =>
-                        setOpenGroups((prev) => ({
-                          ...prev,
-                          [item.id]: !prev[item.id],
-                        }))
-                      }
-                      className="flex w-full min-w-0 items-center justify-between rounded-[var(--radius-sm)] px-3 py-2.5 text-left text-[0.9375rem] font-medium leading-snug text-[var(--sidebar-muted)] transition hover:bg-[var(--sidebar-hover-bg)] hover:text-[var(--sidebar-text)]"
+                      aria-expanded={open}
+                      onClick={() => toggleNavGroup(item)}
+                      className={`flex w-full min-w-0 items-center justify-between rounded-[var(--radius-sm)] px-3 py-2.5 text-left text-[0.9375rem] font-medium leading-snug transition ${
+                        groupActive || open
+                          ? "text-[var(--sidebar-text)]"
+                          : "text-[var(--sidebar-muted)]"
+                      } hover:bg-[var(--sidebar-hover-bg)] hover:text-[var(--sidebar-text)]`}
                       title={item.label}
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -207,7 +335,7 @@ export function AppSidebar({
                         </span>
                       </span>
                       <BiChevronDown
-                        className={`shrink-0 self-center text-sm leading-none transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-0"}`}
+                        className={`shrink-0 self-center text-sm leading-none transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${open ? "rotate-180" : "rotate-0"}`}
                         aria-hidden
                       />
                     </button>

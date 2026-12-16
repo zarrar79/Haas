@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { PageHeader } from "@/components/ui/page-header";
-import { DashboardSkeleton, TableSkeleton } from "@/components/ui/skeleton";
+import { PageGate, SectionGate } from "@/components/ui/async-boundary";
 import { StickyToolbar } from "@/components/ui/sticky-toolbar";
 import { TextField } from "@/components/ui/text-field";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
@@ -122,6 +122,12 @@ export function EventOpsView({ hackathonId }: Props) {
   ];
 
   return (
+    <PageGate
+      loading={isLoading}
+      hasData={Boolean(analytics) || audit.length > 0 || notifications.length > 0}
+      variant="dashboard"
+      label="Loading operations…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow="Event workspace"
@@ -157,14 +163,11 @@ export function EventOpsView({ hackathonId }: Props) {
         </div>
       ) : null}
 
-      {isLoading ? (
-        tab === "overview" ? (
-          <DashboardSkeleton />
-        ) : (
-          <TableSkeleton columns={4} rows={8} />
-        )
-      ) : null}
-
+      <SectionGate
+        loading={isLoading}
+        variant={tab === "overview" ? "dashboard" : "table"}
+        label="Loading…"
+      >
       {!isLoading && tab === "overview" ? (
         <EventAnalyticsDashboard analytics={analytics} scores={scores} />
       ) : null}
@@ -253,6 +256,8 @@ export function EventOpsView({ hackathonId }: Props) {
           ]}
         />
       ) : null}
+      </SectionGate>
     </div>
+    </PageGate>
   );
 }

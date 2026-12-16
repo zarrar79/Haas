@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FormSelect } from "@/components/ui/form-fields";
+import { PageLoader } from "@/components/ui/loader";
 import { PageHeader } from "@/components/ui/page-header";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
 import { AdEventCreateModal } from "@/features/attack-defence/ad-event-create-modal";
@@ -90,7 +91,7 @@ export function EventAdWorkspace({ hackathonId, section }: Props) {
   }
 
   if (isLoading && !adEvent) {
-    return <p className="text-sm text-[var(--text-muted)]">Loading…</p>;
+    return <PageLoader label="Loading Attack & Defense…" variant="form" />;
   }
 
   if (adEvent) {

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageLoader } from "@/components/ui/loader";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
 import { AssignedEventsPanel } from "@/features/events/assigned-events-panel";
 import { useSelectedEvent } from "@/features/events/selected-event-context";
@@ -38,6 +39,7 @@ export function HomeSessionPanel() {
 
   const assigned = getAssignedHackathons(me);
   const primaryEventId = resolveAssignedEventId(me, selectedHackathonId);
+  const showingAll = filterEventId === ALL_EVENTS;
 
   const loadEventOptions = useCallback(async () => {
     try {
@@ -103,51 +105,73 @@ export function HomeSessionPanel() {
     }
   }, [primaryEventId, selectedHackathonId, setSelectedHackathonId]);
 
-  const tabs = useMemo(
-    () => [
-      { id: ALL_EVENTS, label: "All events" },
-      ...eventOptions.map((event) => ({
-        id: event.id,
-        label:
-          event.name.length > 28
-            ? `${event.name.slice(0, 27)}…`
-            : event.name,
+  const selectOptions = useMemo(
+    () =>
+      eventOptions.map((event) => ({
+        value: event.id,
+        label: event.name,
       })),
-    ],
     [eventOptions],
   );
+
+  const selectedEventName = useMemo(() => {
+    if (showingAll) return null;
+    return (
+      eventOptions.find((event) => event.id === filterEventId)?.name ?? null
+    );
+  }, [eventOptions, filterEventId, showingAll]);
 
   return (
     <div className="flex w-full flex-col gap-4">
       <PageHeader title="Dashboard" />
 
       <div
-        className="flex flex-wrap gap-1 border-b border-[var(--border)] pb-px"
-        role="tablist"
+        className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border)] pb-3"
+        role="group"
         aria-label="Filter dashboard by event"
       >
-        {tabs.map((tab) => {
-          const active = filterEventId === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setFilterEventId(tab.id)}
-              className={`relative px-3 py-2 text-sm font-semibold transition ${
-                active
-                  ? "text-[var(--text)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
-              }`}
-            >
-              {tab.label}
-              {active ? (
-                <span className="absolute inset-x-1 -bottom-px h-0.5 rounded-full bg-[var(--accent)]" />
-              ) : null}
-            </button>
-          );
-        })}
+        <div className="flex min-w-0 flex-wrap items-end gap-3">
+          <button
+            type="button"
+            onClick={() => setFilterEventId(ALL_EVENTS)}
+            aria-pressed={showingAll}
+            className={`inline-flex h-9 items-center rounded-[var(--radius-lg)] border px-3 text-sm font-semibold transition ${
+              showingAll
+                ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]"
+                : "border-[var(--border-strong)] bg-[var(--input-bg)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+            }`}
+          >
+            All events
+          </button>
+
+          {!showingAll && selectedEventName ? (
+            <p className="pb-2 text-xs text-[var(--text-muted)]">
+              Showing{" "}
+              <span className="font-semibold text-[var(--text)]">
+                {selectedEventName}
+              </span>
+            </p>
+          ) : null}
+        </div>
+
+        <label className="ml-auto flex w-full min-w-0 flex-col gap-1 sm:w-[16rem] sm:max-w-sm">
+          <span className="text-xs font-medium text-[var(--text)]">Event</span>
+          <SearchableSelect
+            options={selectOptions}
+            value={showingAll ? "" : filterEventId}
+            onChange={(value) => {
+              if (!value) {
+                setFilterEventId(ALL_EVENTS);
+                return;
+              }
+              setFilterEventId(value);
+            }}
+            placeholder="Search events…"
+            searchPlaceholder="Search events…"
+            emptyMessage="No events match"
+            minWidthClass="w-full"
+          />
+        </label>
       </div>
 
       {isEventOnlyAdmin ? <AssignedEventsPanel /> : null}

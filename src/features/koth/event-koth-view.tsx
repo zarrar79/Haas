@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { BiCrown, BiFlag, BiRefresh } from "react-icons/bi";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -14,6 +15,7 @@ import {
   ListPageStats,
   ListPageStatsDot,
 } from "@/components/ui/list-page-stats";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { StickyToolbar } from "@/components/ui/sticky-toolbar";
 import { usePlatformDialog } from "@/components/ui/platform-dialog-provider";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
@@ -436,6 +438,12 @@ export function EventKothView({ hackathonId, sessionId }: Props) {
   }, [session]);
 
   return (
+    <PageGate
+      loading={isLoading}
+      hasData={Boolean(session)}
+      variant="dashboard"
+      label="Loading KOTH…"
+    >
     <div className="space-y-6">
       <PageHeader
         title={session?.name || "King of the Hill"}
@@ -941,25 +949,33 @@ export function EventKothView({ hackathonId, sessionId }: Props) {
               </label>
               <label className="block text-xs text-[var(--text-muted)]">
                 Host team (namespace)
-                <select
-                  className="mt-1 w-full rounded border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm disabled:opacity-60"
-                  value={selectedTeamId ?? ""}
-                  disabled={!canWrite || busy !== null}
-                  onChange={(e) => setSelectedTeamId(e.target.value)}
-                >
-                  <option value="">Select team…</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                      {t.name_code || t.namespace
-                        ? ` · ${t.name_code || t.namespace}`
-                        : ""}
-                      {t.pool_ip || t.ip_pool
-                        ? ` · pool ${t.pool_ip || t.ip_pool}`
-                        : ""}
-                    </option>
-                  ))}
-                </select>
+                <div className="mt-1">
+                  <SearchableSelect
+                    options={[
+                      { value: "", label: "Select team…" },
+                      ...teams.map((t) => ({
+                        value: t.id,
+                        label: [
+                          t.name,
+                          t.name_code || t.namespace
+                            ? `· ${t.name_code || t.namespace}`
+                            : "",
+                          t.pool_ip || t.ip_pool
+                            ? `· pool ${t.pool_ip || t.ip_pool}`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" "),
+                      })),
+                    ]}
+                    value={selectedTeamId ?? ""}
+                    onChange={setSelectedTeamId}
+                    disabled={!canWrite || busy !== null}
+                    placeholder="Select team…"
+                    searchPlaceholder="Search teams…"
+                    minWidthClass="w-full"
+                  />
+                </div>
               </label>
               {selectedTeam ? (
                 <p className="text-[11px] text-[var(--text-muted)]">
@@ -1166,5 +1182,6 @@ export function EventKothView({ hackathonId, sessionId }: Props) {
         />
       </section>
     </div>
+    </PageGate>
   );
 }

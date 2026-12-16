@@ -50,6 +50,7 @@ export function ScoreFormModal({
   const [firstBlood, setFirstBlood] = useState("0");
   const [bonus, setBonus] = useState("0");
   const [negative, setNegative] = useState("0");
+  const [xpAwarded, setXpAwarded] = useState("0");
   const [answerSubmitted, setAnswerSubmitted] = useState("");
   const [answerValidity, setAnswerValidity] = useState<boolean | "">("");
   const [isFlag, setIsFlag] = useState(false);
@@ -71,6 +72,7 @@ export function ScoreFormModal({
       setFirstBlood(String(row.first_blood_score ?? 0));
       setBonus(String(row.bonus_score ?? 0));
       setNegative(String(row.negative_score ?? 0));
+      setXpAwarded(String(row.xp_awarded ?? 0));
       setAnswerSubmitted(row.answer_submitted || "");
       setAnswerValidity(
         row.answer_validity === true
@@ -89,6 +91,7 @@ export function ScoreFormModal({
       setFirstBlood("0");
       setBonus("0");
       setNegative("0");
+      setXpAwarded("0");
       setAnswerSubmitted("");
       setAnswerValidity("");
       setIsFlag(false);
@@ -133,6 +136,7 @@ export function ScoreFormModal({
       first_blood_score: Number(firstBlood) || 0,
       bonus_score: Number(bonus) || 0,
       negative_score: Number(negative) || 0,
+      xp_awarded: Number(xpAwarded) || 0,
       answer_submitted: answerSubmitted.trim() || undefined,
       answer_validity: answerValidity === "" ? undefined : answerValidity,
       is_flag: isFlag,
@@ -213,7 +217,7 @@ export function ScoreFormModal({
               ))}
             </FormSelect>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <TextField
               label="Score"
               name="score"
@@ -241,6 +245,13 @@ export function ScoreFormModal({
               type="number"
               value={negative}
               onChange={(e) => setNegative(e.target.value)}
+            />
+            <TextField
+              label="XP awarded"
+              name="xp_awarded"
+              type="number"
+              value={xpAwarded}
+              onChange={(e) => setXpAwarded(e.target.value)}
             />
           </div>
           <TextField

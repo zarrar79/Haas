@@ -1,6 +1,15 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { FILTER_CONTROL_CLASS } from "@/components/ui/form-control";
@@ -17,9 +26,12 @@ type SearchableSelectProps = {
   disabled?: boolean;
   placeholder?: string;
   emptyMessage?: string;
+  searchPlaceholder?: string;
   className?: string;
-  /** Min width of the trigger (and menu). */
+  /** Min / width classes on the trigger root. */
   minWidthClass?: string;
+  /** Classes applied to the trigger button (defaults to filter control look). */
+  triggerClassName?: string;
 };
 
 type MenuPos = {
@@ -30,12 +42,50 @@ type MenuPos = {
 };
 
 const VIEWPORT_PAD = 8;
-/** Preferred list scroll height (matches previous `max-h-56`). */
-const PREFERRED_LIST_MAX = 224;
+/** Approximate row height (py-1.5 + text-sm + gaps). */
+export const SEARCHABLE_SELECT_ITEM_PX = 36;
+/** Show this many rows before scrolling. */
+export const SEARCHABLE_SELECT_VISIBLE_ITEMS = 7;
+const PREFERRED_LIST_MAX =
+  SEARCHABLE_SELECT_ITEM_PX * SEARCHABLE_SELECT_VISIBLE_ITEMS;
+const SEARCH_CHROME_FALLBACK = 52;
+
+function textFromNode(node: ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textFromNode).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return textFromNode(node.props.children);
+  }
+  return "";
+}
+
+/** Extract `{ value, label }` from native `<option>` children (FormSelect / FilterSelect). */
+export function optionsFromSelectChildren(
+  children: ReactNode,
+): SearchableSelectOption[] {
+  const options: SearchableSelectOption[] = [];
+  Children.forEach(Children.toArray(children), (child) => {
+    if (!isValidElement(child)) return;
+    if (child.type !== "option") return;
+    const props = child.props as {
+      value?: string | number;
+      children?: ReactNode;
+      disabled?: boolean;
+    };
+    if (props.disabled) return;
+    const label = textFromNode(props.children).trim();
+    const value =
+      props.value != null ? String(props.value) : label;
+    options.push({ value, label: label || value || "—" });
+  });
+  return options;
+}
 
 /**
  * Compact single-select with a search field inside the open dropdown.
- * Suited to dense tables (portal menu so it isn’t clipped).
+ * List shows up to 7 rows; the rest scroll. Portal menu avoids clipping.
+>>>>>>> origin/dev
  */
 export function SearchableSelect({
   options,
@@ -44,9 +94,11 @@ export function SearchableSelect({
   disabled = false,
   placeholder = "Select…",
   emptyMessage = "No matches",
+
+  searchPlaceholder = "Search…",
   className = "",
-  /** Keep the same footprint as the old native select (`min-w-[14rem]`). */
   minWidthClass = "w-[14rem] max-w-[14rem]",
+  triggerClassName = FILTER_CONTROL_CLASS,
 }: SearchableSelectProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -61,7 +113,11 @@ export function SearchableSelect({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((o) => o.label.toLowerCase().includes(q));
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q),
+    );
   }, [options, query]);
 
   const placeMenu = () => {
@@ -71,15 +127,14 @@ export function SearchableSelect({
     const vh = window.innerHeight;
     const width = rect.width;
 
-    // Search row + padding/border roughly; refine after mount via measured height.
     const searchChrome = menuRef.current
       ? Math.max(
-          48,
+          SEARCH_CHROME_FALLBACK,
           menuRef.current.scrollHeight -
             (menuRef.current.querySelector("[data-searchable-list]")
               ?.clientHeight ?? 0),
         )
-      : 52;
+      : SEARCH_CHROME_FALLBACK;
 
     const spaceBelow = vh - rect.bottom - VIEWPORT_PAD;
     const spaceAbove = rect.top - VIEWPORT_PAD;
@@ -93,10 +148,8 @@ export function SearchableSelect({
       Math.min(PREFERRED_LIST_MAX + searchChrome, available),
     );
 
-    let top = openBelow
-      ? rect.bottom + 4
-      : rect.top - 4 - maxHeight;
-    // Keep fully on screen vertically.
+
+    let top = openBelow ? rect.bottom + 4 : rect.top - 4 - maxHeight;
     top = Math.min(Math.max(VIEWPORT_PAD, top), vh - VIEWPORT_PAD - maxHeight);
 
     let left = rect.left;
@@ -112,7 +165,6 @@ export function SearchableSelect({
       return;
     }
     placeMenu();
-    // Re-measure after paint so chrome height is accurate.
     const id = window.requestAnimationFrame(() => placeMenu());
     return () => window.cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- place on open / filter size
@@ -147,25 +199,24 @@ export function SearchableSelect({
   }, [open]);
 
   function pick(next: string) {
-    if (!next) return;
     onChange(next);
     setOpen(false);
     setQuery("");
   }
 
   const listMaxHeight = menuPos
-    ? Math.max(64, menuPos.maxHeight - 52)
+    ? Math.max(
+        SEARCHABLE_SELECT_ITEM_PX,
+        Math.min(PREFERRED_LIST_MAX, menuPos.maxHeight - SEARCH_CHROME_FALLBACK),
+      )
     : PREFERRED_LIST_MAX;
 
   return (
-    <div
-      ref={rootRef}
-      className={`relative ${minWidthClass} ${className}`}
-    >
+    <div ref={rootRef} className={`relative ${minWidthClass} ${className}`}>
       <button
         type="button"
         disabled={disabled}
-        className={`${FILTER_CONTROL_CLASS} flex w-full items-center justify-between gap-2 text-left`}
+        className={`${triggerClassName} flex w-full items-center justify-between gap-2 text-left`}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={(e) => {
@@ -183,10 +234,13 @@ export function SearchableSelect({
       >
         <span
           className={`truncate ${
-            selectedLabel ? "text-[var(--text)]" : "text-[var(--text-muted)]"
+
+            selectedLabel || value
+              ? "text-[var(--text)]"
+              : "text-[var(--text-muted)]"
           }`}
         >
-          {selectedLabel || placeholder}
+          {selectedLabel || value || placeholder}
         </span>
         <span className="shrink-0 text-[var(--text-muted)]" aria-hidden>
           ▾
@@ -211,7 +265,7 @@ export function SearchableSelect({
                 <input
                   ref={inputRef}
                   className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
-                  placeholder="Search challenges…"
+                  placeholder={searchPlaceholder}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -241,7 +295,7 @@ export function SearchableSelect({
                   filtered.map((opt) => {
                     const active = opt.value === value;
                     return (
-                      <li key={opt.value} role="option" aria-selected={active}>
+                      <li key={`${opt.value}::${opt.label}`} role="option" aria-selected={active}>
                         <button
                           type="button"
                           className={`flex w-full rounded px-2 py-1.5 text-left text-sm hover:bg-[var(--bg)] ${

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -116,11 +117,22 @@ export function HackathonListView() {
     router.push(`/events/${id}`);
   }
 
+  function viewEvent(id: string) {
+    setSelectedHackathonId(id);
+    router.push(`/events/${id}/hackathon`);
+  }
+
   return (
+<PageGate
+      loading={isLoading}
+      hasData={items.length > 0}
+      variant="table"
+      label="Loading events…"
+    >
     <div className="w-full">
       <PageHeader
-        eyebrow="Events"
-        title="Hackathons"
+        eyebrow="Platform"
+        title="Events"
         actions={
           <>
             <Link href="/challenges">
@@ -176,19 +188,13 @@ export function HackathonListView() {
         rows={items}
         rowKey={(row) => row.id}
         emptyMessage="No hackathons returned for your role."
+        onRowClick={(row) => viewEvent(row.id)}
         columns={[
           {
             key: "name",
             header: "Event",
             render: (row) => (
-              <div>
-                <div className="font-medium">
-                  {hackathonLabel(row)}
-                </div>
-                <div className="font-mono text-xs text-[var(--text-muted)]">
-                  {row.id}
-                </div>
-              </div>
+              <div className="font-medium">{hackathonLabel(row)}</div>
             ),
           },
           {
@@ -206,6 +212,28 @@ export function HackathonListView() {
                 {row.is_infinite ? <Badge tone="success">Infinite</Badge> : null}
               </div>
             ),
+          },
+          {
+            key: "teams",
+            header: "Teams",
+            className: "tabular-nums",
+            render: (row) =>
+              row.teamCount != null ? (
+                <span>{row.teamCount}</span>
+              ) : (
+                <span className="text-[var(--text-muted)]">—</span>
+              ),
+          },
+          {
+            key: "challenges",
+            header: "Challenges",
+            className: "tabular-nums",
+            render: (row) =>
+              row.challengeCount != null ? (
+                <span>{row.challengeCount}</span>
+              ) : (
+                <span className="text-[var(--text-muted)]">—</span>
+              ),
           },
           {
             key: "dates",
@@ -226,48 +254,53 @@ export function HackathonListView() {
             header: "",
             className: "text-right w-12",
             render: (row) => (
-              <RowActionsMenu
-                label={`Actions for ${hackathonLabel(row, "event")}`}
-                items={[
-                  {
-                    id: "teams",
-                    label: `Teams${row.teamCount != null ? ` (${row.teamCount})` : ""}`,
-                    onClick: () => goTeams(row.id),
-                  },
-                  {
-                    id: "challenges",
-                    label: `Challenges${row.challengeCount != null ? ` (${row.challengeCount})` : ""}`,
-                    onClick: () => goChallenges(row.id),
-                  },
-                  {
-                    id: "view",
-                    label: "View",
-                    href: `/events/${row.id}/hackathon`,
-                  },
-                  {
-                    id: "enter",
-                    label: "Enter workspace",
-                    onClick: () => enterEvent(row.id),
-                  },
-                  row.is_active && !row.is_deleted
-                    ? {
-                        id: "deactivate",
-                        label: "Deactivate",
-                        disabled: busyId === row.id,
-                        onClick: () => void setActive(row, false),
-                      }
-                    : {
-                        id: "activate",
-                        label: row.is_deleted ? "Restore & activate" : "Activate",
-                        disabled: busyId === row.id,
-                        onClick: () => void setActive(row, true),
-                      },
-                ]}
-              />
+              <div onClick={(e) => e.stopPropagation()}>
+                <RowActionsMenu
+                  label={`Actions for ${hackathonLabel(row, "event")}`}
+                  items={[
+                    {
+                      id: "teams",
+                      label: "Teams",
+                      onClick: () => goTeams(row.id),
+                    },
+                    {
+                      id: "challenges",
+                      label: "Challenges",
+                      onClick: () => goChallenges(row.id),
+                    },
+                    {
+                      id: "view",
+                      label: "View",
+                      onClick: () => viewEvent(row.id),
+                    },
+                    {
+                      id: "enter",
+                      label: "Enter workspace",
+                      onClick: () => enterEvent(row.id),
+                    },
+                    row.is_active && !row.is_deleted
+                      ? {
+                          id: "deactivate",
+                          label: "Deactivate",
+                          disabled: busyId === row.id,
+                          onClick: () => void setActive(row, false),
+                        }
+                      : {
+                          id: "activate",
+                          label: row.is_deleted
+                            ? "Restore & activate"
+                            : "Activate",
+                          disabled: busyId === row.id,
+                          onClick: () => void setActive(row, true),
+                        },
+                  ]}
+                />
+              </div>
             ),
           },
         ]}
       />
     </div>
+    </PageGate>
   );
 }

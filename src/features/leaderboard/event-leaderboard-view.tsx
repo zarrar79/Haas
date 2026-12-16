@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { BiAward, BiCrown, BiMedal, BiTrophy } from "react-icons/bi";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import {
   type OverviewLeaderboardItem,
 } from "@/features/dashboard/overview-analytics-api";
 import { useSelectedEvent } from "@/features/events/selected-event-context";
+import { TeamProgressModal } from "@/features/teams/team-progress-modal";
 import { redirectIfUnauthorized } from "@/lib/client-api";
 
 type Props = {
@@ -186,6 +188,10 @@ export function EventLeaderboardView({
   const [items, setItems] = useState<OverviewLeaderboardItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [progressTeam, setProgressTeam] = useState<{
+    id: string;
+    name?: string;
+  } | null>(null);
 
   // Event Workspace pages follow the header / URL hackathon only.
   useEffect(() => {
@@ -276,6 +282,12 @@ export function EventLeaderboardView({
   }, [filtered]);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={items.length > 0}
+      variant="table"
+      label="Loading leaderboard…"
+    >
     <div className="w-full space-y-4">
       <PageHeader
         eyebrow={eyebrow}
@@ -350,11 +362,16 @@ export function EventLeaderboardView({
           {topThree.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               {topThree.map((team) => (
-                <TopTeamCard
+                <button
                   key={team.team_id}
-                  team={team}
-                  maxDifficulty={maxDifficulty}
-                />
+                  type="button"
+                  className="rounded-[var(--radius)] text-left transition hover:ring-2 hover:ring-[var(--accent)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  onClick={() =>
+                    setProgressTeam({ id: team.team_id, name: team.name })
+                  }
+                >
+                  <TopTeamCard team={team} maxDifficulty={maxDifficulty} />
+                </button>
               ))}
             </div>
           ) : null}
@@ -375,7 +392,14 @@ export function EventLeaderboardView({
                 key: "team",
                 header: "Team",
                 render: (row) => (
-                  <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    className="flex max-w-full items-center gap-3 text-left hover:opacity-90"
+                    onClick={() =>
+                      setProgressTeam({ id: row.team_id, name: row.name })
+                    }
+                    title="View team progress"
+                  >
                     <Avatar
                       name={row.name}
                       src={row.image_url || undefined}
@@ -383,7 +407,7 @@ export function EventLeaderboardView({
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate font-medium text-[var(--text)]">
+                        <p className="truncate font-medium text-[var(--accent)] underline-offset-2 hover:underline">
                           {row.name}
                         </p>
                         {row.is_blocked ? (
@@ -395,7 +419,7 @@ export function EventLeaderboardView({
                         {row.register_as ? ` · ${row.register_as}` : ""}
                       </p>
                     </div>
-                  </div>
+                  </button>
                 ),
               },
               {
@@ -471,6 +495,15 @@ export function EventLeaderboardView({
           />
         </>
       )}
+
+      <TeamProgressModal
+        open={Boolean(progressTeam && hackathonId)}
+        hackathonId={hackathonId}
+        teamId={progressTeam?.id ?? null}
+        teamName={progressTeam?.name}
+        onClose={() => setProgressTeam(null)}
+      />
     </div>
+    </PageGate>
   );
 }

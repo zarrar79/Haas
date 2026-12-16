@@ -11,6 +11,8 @@ export type NavChild = {
   icon: NavIconName;
   /** Only show for platform operators */
   platformOnly?: boolean;
+  /** Dropdown group heading (not a link). */
+  section?: "heading";
 };
 
 export type NavItem = {
@@ -51,24 +53,9 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
     items: [
       {
         id: "hackathons",
-        label: "Hackathons",
+        label: "Events",
         href: "/hackathons",
         icon: "hackathons",
-        children: [
-          {
-            id: "hackathons-list",
-            label: "All events",
-            href: "/hackathons",
-            icon: "hackathons-list",
-          },
-          {
-            id: "hackathons-new",
-            label: "Create event",
-            href: "/hackathons/new",
-            icon: "hackathons-new",
-            platformOnly: true,
-          },
-        ],
       },
       {
         id: "challenges",
@@ -215,8 +202,45 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
       {
         id: "event-settings",
         label: "Settings",
-        href: "/events/current/settings",
         icon: "event-settings",
+        children: [
+          {
+            id: "event-settings-schedule",
+            label: "Schedule",
+            href: "/events/current/settings#schedule",
+            icon: "event-settings",
+          },
+          {
+            id: "event-settings-flags",
+            label: "Flag format",
+            href: "/events/current/settings#flags",
+            icon: "event-settings",
+          },
+          {
+            id: "event-settings-first-blood",
+            label: "First blood",
+            href: "/events/current/settings#first-blood",
+            icon: "event-settings",
+          },
+          {
+            id: "event-settings-boards",
+            label: "Public boards",
+            href: "/events/current/settings#boards",
+            icon: "event-settings",
+          },
+          {
+            id: "event-settings-machines",
+            label: "Machine limits",
+            href: "/events/current/settings#machines",
+            icon: "event-settings",
+          },
+          {
+            id: "event-settings-admins",
+            label: "Hackathon admins",
+            href: "/events/current/settings#admins",
+            icon: "event-settings",
+          },
+        ],
       },
     ],
   },

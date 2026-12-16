@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyableText } from "@/components/ui/copyable-text";
@@ -159,6 +160,12 @@ export function EventActivityLogsView({ hackathonId }: Props) {
   }
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading activity…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow="Event workspace"
@@ -331,5 +338,6 @@ export function EventActivityLogsView({ hackathonId }: Props) {
         onSaved={() => void load()}
       />
     </div>
+    </PageGate>
   );
 }

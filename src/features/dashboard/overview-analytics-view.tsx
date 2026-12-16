@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Area,
   AreaChart,
@@ -31,6 +31,13 @@ const LIME = "var(--accent)";
 const CORAL = "var(--danger)";
 const TEAL = "var(--cyan)";
 const MUTED = "var(--text-subtle)";
+const FIRST_BLOOD_COLORS = [
+  LIME,
+  TEAL,
+  "var(--warning)",
+  CORAL,
+  "var(--text-muted)",
+];
 
 function formatNum(n: number) {
   return (n ?? 0).toLocaleString();
@@ -325,7 +332,6 @@ export function OverviewAnalyticsView({ data, periodLabel }: Props) {
   const { kpis, activity, topChallenges, difficultyMix, submissions } = data;
 
   const period = periodLabel || activity.period || kpis.period || "7d";
-  const windowHours = activity.window_hours || kpis.window_hours || 168;
 
   const activityChart = useMemo(
     () =>
@@ -362,10 +368,36 @@ export function OverviewAnalyticsView({ data, periodLabel }: Props) {
     1,
   );
 
-  const windowSolveRate =
-    (submissions.window?.total || 0) > 0
-      ? (submissions.window.valid || 0) / submissions.window.total
-      : 0;
+  const topFirstBloodTeams = useMemo(() => {
+    return (topChallenges.top_first_blood_teams ?? [])
+      .filter((row) => (row.first_bloods ?? 0) > 0)
+      .slice(0, 5)
+      .map((row, index) => {
+        const short =
+          row.name.length > 16 ? `${row.name.slice(0, 15)}…` : row.name;
+        return {
+          team_id: row.team_id,
+          name: short,
+          fullName: row.name,
+          event_name: row.event_name,
+          value: row.first_bloods ?? 0,
+          first_blood_points: row.first_blood_points ?? 0,
+          challenges: (row.challenges ?? []).slice(0, 10),
+          color: FIRST_BLOOD_COLORS[index % FIRST_BLOOD_COLORS.length],
+        };
+      });
+  }, [topChallenges.top_first_blood_teams]);
+  const totalFirstBloods = topFirstBloodTeams.reduce(
+    (sum, row) => sum + row.value,
+    0,
+  );
+  const [activeFirstBloodTeamId, setActiveFirstBloodTeamId] = useState<
+    string | null
+  >(null);
+  const activeFirstBloodTeam =
+    topFirstBloodTeams.find((t) => t.team_id === activeFirstBloodTeamId) ??
+    topFirstBloodTeams[0] ??
+    null;
 
   const difficultyGrouped = useMemo(() => {
     const solveMap = new Map(
@@ -507,7 +539,7 @@ export function OverviewAnalyticsView({ data, periodLabel }: Props) {
         </Card>
       </div>
 
-      {/* Row 2 — Top solved challenges + Window snapshot */}
+      {/* Row 2 — Top solved challenges + First blood teams */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card
           className="xl:col-span-2"
@@ -555,84 +587,141 @@ export function OverviewAnalyticsView({ data, periodLabel }: Props) {
         </Card>
 
         <Card
-          title="Window snapshot"
-          subtitle={`Activity in the last ${windowHours} hours (${period}), plus overall challenge progress.`}
+          title="First Blood teams"
+          subtitle="Share of first bloods among the top 5 teams. Hover a slice for challenges."
         >
-          <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-            <span className="font-semibold text-[var(--text)]">
-              {formatNum(submissions.window.total)}
-            </span>{" "}
-            flags ·{" "}
-            <span className="font-semibold text-[var(--accent)]">
-              {pct(windowSolveRate)}% valid
-            </span>{" "}
-            ·{" "}
-            <span className="font-semibold text-[var(--text)]">
-              {formatNum(submissions.window.points)}
-            </span>{" "}
-            pts
-          </p>
-
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-raised)] p-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text-subtle)]">
-                Submissions
+          <div className="relative h-[220px] overflow-hidden">
+            {topFirstBloodTeams.length === 0 ? (
+              <p className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">
+                No first bloods yet.
               </p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text)]">
-                {formatNum(submissions.window.total)}
-              </p>
-            </div>
-            <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-raised)] p-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text-subtle)]">
-                Points earned
-              </p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text)]">
-                {formatNum(submissions.window.points)}
-              </p>
-            </div>
-            <div className="rounded-[var(--radius-sm)] border border-[color-mix(in_srgb,var(--accent)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_08%,transparent)] p-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--accent)]">
-                Valid flags
-              </p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--accent)]">
-                {formatNum(submissions.window.valid)}
-              </p>
-            </div>
-            <div className="rounded-[var(--radius-sm)] border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_08%,transparent)] p-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--danger)]">
-                Invalid flags
-              </p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--danger)]">
-                {formatNum(submissions.window.invalid)}
-              </p>
-            </div>
+            ) : (
+              <>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={topFirstBloodTeams}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={58}
+                      outerRadius={84}
+                      paddingAngle={2}
+                      cx="50%"
+                      cy="50%"
+                      stroke="none"
+                      isAnimationActive={false}
+                      onMouseEnter={(_, index) => {
+                        const team = topFirstBloodTeams[index];
+                        if (team) setActiveFirstBloodTeamId(team.team_id);
+                      }}
+                    >
+                      {topFirstBloodTeams.map((row) => (
+                        <Cell
+                          key={row.team_id}
+                          fill={row.color}
+                          opacity={
+                            !activeFirstBloodTeam ||
+                            activeFirstBloodTeam.team_id === row.team_id
+                              ? 1
+                              : 0.45
+                          }
+                          stroke={
+                            activeFirstBloodTeam?.team_id === row.team_id
+                              ? "var(--text)"
+                              : "none"
+                          }
+                          strokeWidth={
+                            activeFirstBloodTeam?.team_id === row.team_id ? 1.5 : 0
+                          }
+                          style={{ cursor: "pointer", outline: "none" }}
+                        />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <p className="text-2xl font-bold tabular-nums text-[var(--text)]">
+                    {formatNum(totalFirstBloods)}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-subtle)]">
+                    first bloods
+                  </p>
+                </div>
+              </>
+            )}
           </div>
-
-          <div className="mt-4 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-raised)] p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text-subtle)]">
-                  Challenges solved
-                </p>
-                <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text)]">
-                  {formatNum(kpis.challenges_solved)}
-                  <span className="text-sm font-semibold text-[var(--text-muted)]">
-                    /{formatNum(kpis.challenges_total)}
+          {activeFirstBloodTeam ? (
+            <div className="mt-3 min-h-[7.5rem] rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-raised)] p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 truncate text-sm font-semibold text-[var(--text)]">
+                    <span
+                      className="size-2.5 shrink-0 rounded-full"
+                      style={{ background: activeFirstBloodTeam.color }}
+                    />
+                    {activeFirstBloodTeam.fullName}
+                  </p>
+                  {activeFirstBloodTeam.event_name ? (
+                    <p className="mt-0.5 truncate text-[11px] text-[var(--text-subtle)]">
+                      {activeFirstBloodTeam.event_name}
+                    </p>
+                  ) : null}
+                </div>
+                <p className="shrink-0 text-right">
+                  <span className="block text-base font-bold tabular-nums text-[var(--accent)]">
+                    {formatNum(activeFirstBloodTeam.value)}
+                  </span>
+                  <span className="text-[10px] uppercase tracking-[0.06em] text-[var(--text-subtle)]">
+                    first bloods
                   </span>
                 </p>
               </div>
-              <Pill tone="lime">{challengeSolvePct}% cracked</Pill>
+              {activeFirstBloodTeam.challenges.length > 0 ? (
+                <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-[var(--border)] pt-2">
+                  {activeFirstBloodTeam.challenges.map((challenge) => (
+                    <li
+                      key={challenge.challenge_id}
+                      className="flex items-start justify-between gap-2 text-xs"
+                    >
+                      <span className="min-w-0 break-words text-[var(--text)]">
+                        {challenge.name}
+                      </span>
+                      {challenge.first_blood_score ? (
+                        <span className="shrink-0 tabular-nums text-[var(--text-muted)]">
+                          {formatNum(Number(challenge.first_blood_score))} pts
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-[var(--text-muted)]">
+                  No challenge names available.
+                </p>
+              )}
             </div>
-            <ProgressBar
-              compact
-              value={kpis.challenges_solved}
-              max={Math.max(kpis.challenges_total, 1)}
-            />
-            <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-              Overall challenge set · {formatNum(submissions.first_bloods)} first
-              bloods
-            </p>
-          </div>
+          ) : null}
+          {topFirstBloodTeams.length > 0 ? (
+            <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5 border-t border-[var(--border)] pt-3">
+              {topFirstBloodTeams.map((team) => (
+                <li
+                  key={team.team_id}
+                  className="inline-flex max-w-full items-center gap-1.5 text-[11px] text-[var(--text-muted)]"
+                >
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ background: team.color }}
+                  />
+                  <span className="truncate font-medium text-[var(--text)]">
+                    {team.fullName}
+                  </span>
+                  <span className="tabular-nums text-[var(--accent)]">
+                    {formatNum(team.value)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </Card>
       </div>
 

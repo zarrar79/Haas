@@ -66,16 +66,41 @@ export type OverviewLeaderboard = {
   items: OverviewLeaderboardItem[];
 };
 
+export type OverviewTopChallengeItem = {
+  challenge_id: string;
+  name: string;
+  difficulty: string;
+  solves: number;
+  submissions: number;
+  total_score: number;
+  event_id?: string;
+  event_name?: string;
+};
+
+export type OverviewFirstBloodChallenge = {
+  challenge_id: string;
+  name: string;
+  first_blood_score?: number;
+};
+
+export type OverviewTopFirstBloodTeam = {
+  team_id: string;
+  name: string;
+  team_code?: string | null;
+  /** Distinct challenges this team first-blooded. */
+  first_bloods: number;
+  first_blood_points?: number;
+  /** Up to 10 first-blood challenges for this team. */
+  challenges: OverviewFirstBloodChallenge[];
+  event_id?: string;
+  event_name?: string;
+};
+
 export type OverviewTopChallenges = {
   limit: number;
-  items: {
-    challenge_id: string;
-    name: string;
-    difficulty: string;
-    solves: number;
-    submissions: number;
-    total_score: number;
-  }[];
+  items: OverviewTopChallengeItem[];
+  /** Top teams by first bloods on challenges (dashboard card). */
+  top_first_blood_teams?: OverviewTopFirstBloodTeam[];
 };
 
 export type OverviewDifficultyMix = {

@@ -13,13 +13,13 @@ import {
 import {
   addTeamMember,
   listTeams,
-  removeTeamMember,
   type EventTeam,
 } from "@/features/teams/team-api";
 import {
+  canAssignUserToEventTeam,
   eventUserLabel,
+  isActiveEventTeamMembership,
   type EventUser,
-  type EventUserTeam,
 } from "@/features/users/users-api";
 
 type Props = {
@@ -90,6 +90,14 @@ export function AssignUserToTeamModal({
 
   const userError = user ? validateUserForTeam(user) : null;
   const existingTeams = user?.teams ?? [];
+  const activeTeams = existingTeams.filter(isActiveEventTeamMembership);
+  const alreadyOnTeam = user ? !canAssignUserToEventTeam(user) : false;
+  const assignBlockedReason = alreadyOnTeam
+    ? `This user is already on ${
+        activeTeams.map((t) => t.name || t.team_code || "a team").join(", ") ||
+        "a team"
+      } for this event. Remove them from that team first.`
+    : null;
 
   const filteredTeams = teams.filter((team) => {
     const q = search.trim().toLowerCase();
@@ -107,6 +115,13 @@ export function AssignUserToTeamModal({
       setError(userValidation);
       return;
     }
+    if (!canAssignUserToEventTeam(user)) {
+      setError(
+        assignBlockedReason ||
+          "User is already on a team for this event. Remove them first.",
+      );
+      return;
+    }
     const teamValidation = validateTeamForAdd(selected);
     if (teamValidation) {
       setError(teamValidation);
@@ -116,14 +131,6 @@ export function AssignUserToTeamModal({
     setBusy(true);
     setError(null);
     try {
-      for (const membership of existingTeams) {
-        if (!membership.membership_id || !membership.id) continue;
-        await removeTeamMember(
-          hackathonId,
-          membership.id,
-          membership.membership_id,
-        );
-      }
       await addTeamMember(hackathonId, selected.id, {
         user: user.id,
         is_approved: true,
@@ -157,17 +164,12 @@ export function AssignUserToTeamModal({
 
         <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">
           {userError ? <Alert variant="error">{userError}</Alert> : null}
+          {assignBlockedReason ? (
+            <Alert variant="error">{assignBlockedReason}</Alert>
+          ) : null}
           {error ? <Alert variant="error">{error}</Alert> : null}
           {teamError && selected ? (
             <Alert variant="info">{teamError}</Alert>
-          ) : null}
-
-          {existingTeams.length > 0 ? (
-            <div className="rounded-[var(--radius-sm)] border border-[var(--warning)]/40 bg-[var(--warning-muted)] px-3 py-2 text-sm text-[var(--warning)]">
-              User is listed on{" "}
-              {existingTeams.map((t: EventUserTeam) => t.name || t.team_code).join(", ")}.
-              Confirming will move them to the selected team.
-            </div>
           ) : null}
 
           <FormInput
@@ -175,7 +177,7 @@ export function AssignUserToTeamModal({
             value={search}
             onChange={setSearch}
             placeholder="Team name or code…"
-            disabled={Boolean(userError)}
+            disabled={Boolean(userError || assignBlockedReason)}
           />
 
           <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)]">
@@ -200,11 +202,15 @@ export function AssignUserToTeamModal({
                     <li key={team.id}>
                       <button
                         type="button"
-                        disabled={Boolean(userError) || Boolean(validation)}
+                        disabled={
+                          Boolean(userError) ||
+                          Boolean(assignBlockedReason) ||
+                          Boolean(validation)
+                        }
                         className={`flex w-full flex-col items-start gap-0.5 px-4 py-3 text-left transition ${
                           isSelected
                             ? "bg-[var(--accent-muted)]"
-                            : validation
+                            : validation || assignBlockedReason
                               ? "opacity-50"
                               : "hover:bg-[var(--surface-hover)]"
                         }`}
@@ -241,6 +247,7 @@ export function AssignUserToTeamModal({
               busy ||
               isLoading ||
               Boolean(userError) ||
+              Boolean(assignBlockedReason) ||
               Boolean(teamError)
             }
             onClick={() => void onConfirm()}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { ModalShell } from "@/components/ui/modal-shell";
@@ -99,6 +100,12 @@ export function SystemGroupsView() {
   });
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={groups.length > 0}
+      variant="table"
+      label="Loading groups…"
+    >
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-[var(--text-muted)]">
@@ -201,5 +208,6 @@ export function SystemGroupsView() {
         </div>
       </ModalShell>
     </div>
+    </PageGate>
   );
 }

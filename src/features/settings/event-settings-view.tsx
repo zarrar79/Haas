@@ -10,7 +10,6 @@ import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { FormCheckbox, FormTextarea } from "@/components/ui/form-fields";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageLoader } from "@/components/ui/loader";
-import { StickyToolbar } from "@/components/ui/sticky-toolbar";
 import { TextField } from "@/components/ui/text-field";
 import { usePlatformDialog } from "@/components/ui/platform-dialog-provider";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
@@ -28,9 +27,6 @@ import {
   patchSettings,
   type EventSettings,
   type ModeScheduleBlock,
-  type ModeSchedulePatch,
-  type AudienceMode,
-  type PlayingEnrollmentMode,
   type PlayingModes,
   type PlayingState,
 } from "@/features/settings/settings-api";
@@ -39,15 +35,7 @@ import {
   notifyPlayingScheduleChanged,
   onPlayingScheduleChanged,
 } from "@/features/settings/playing-schedule-sync";
-import {
-  addPlayingChallenges,
-  addPlayingTeams,
-  removePlayingChallenge,
-  removePlayingTeam,
-} from "@/features/challenges/challenge-admin-api";
 import { redirectIfUnauthorized } from "@/lib/client-api";
-
-type Tab = "settings" | "playing" | "admins";
 
 type Props = { hackathonId: string };
 
@@ -82,37 +70,21 @@ function toIsoFromLocal(value: string | null | undefined) {
   return date.toISOString();
 }
 
-function modePatchFromBlock(
-  block: ModeScheduleBlock | null | undefined,
-): ModeSchedulePatch | undefined {
-  if (!block) return undefined;
-  return {
-    enabled: block.enabled,
-    isPaused: block.isPaused,
-    isInfinite: block.isInfinite,
-    start: block.start == null ? block.start : toIsoFromLocal(block.start) ?? block.start,
-    end: block.end == null ? block.end : toIsoFromLocal(block.end) ?? block.end,
-  };
-}
-
 export function EventSettingsView({ hackathonId }: Props) {
   const { confirm } = usePlatformDialog();
   const router = useRouter();
   const { canMutateEvent, isRoot } = useHaasAccess();
   const { setSelectedHackathonId } = useSelectedEvent();
   const [activeId, setActiveId] = useState(hackathonId);
-  const [tab, setTab] = useState<Tab>("settings");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [settings, setSettings] = useState<EventSettings>({});
   const [playing, setPlaying] = useState<PlayingState>({});
   const [admins, setAdmins] = useState<HackathonAdminBinding[]>([]);
   const [adminUser, setAdminUser] = useState("");
   const [adminNotes, setAdminNotes] = useState("");
-  const [rosterChallengeId, setRosterChallengeId] = useState("");
-  const [rosterTeamId, setRosterTeamId] = useState("");
 
   const canWrite = canMutateEvent(activeId);
 
@@ -120,6 +92,24 @@ export function EventSettingsView({ hackathonId }: Props) {
     setActiveId(hackathonId);
     if (hackathonId) setSelectedHackathonId(hackathonId);
   }, [hackathonId, setSelectedHackathonId]);
+
+  useEffect(() => {
+    if (isLoading) return;
+    const scrollToHash = () => {
+      const id = window.location.hash.replace(/^#/, "");
+      if (!id) return;
+      document.getElementById(id)?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    };
+    const timer = window.setTimeout(scrollToHash, 50);
+    window.addEventListener("hashchange", scrollToHash);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", scrollToHash);
+    };
+  }, [isLoading, activeId]);
 
   const load = useCallback(async () => {
     if (!activeId) return;
@@ -162,10 +152,18 @@ export function EventSettingsView({ hackathonId }: Props) {
     setSettings((prev) => ({ ...prev, [key]: value }));
   }
 
-  async function saveSettings() {
+  // Keep the raw value while editing so backspace can clear the field;
+  // only fall back to the default for preview / save.
+  const flagFormatInput =
+    settings.flag_format == null ? DEFAULT_FLAG_FORMAT : String(settings.flag_format);
+  const flagPreview = `${
+    flagFormatInput.trim() || DEFAULT_FLAG_FORMAT
+  }{a1b2c3…}`;
+
+  async function saveAll() {
     setError(null);
     setInfo(null);
-    setIsSavingSettings(true);
+    setIsSaving(true);
     try {
       const flagFormat = String(settings.flag_format ?? "").trim();
       if (!flagFormat) {
@@ -185,8 +183,7 @@ export function EventSettingsView({ hackathonId }: Props) {
         platformDefaults.per_team_vm_machine_limit,
         1,
       );
-      // Only patch fields that are actually used by the platform.
-      const payload: EventSettings = {
+      const settingsPayload: EventSettings = {
         flag_format: flagFormat,
         first_blood_voice_enabled: asBool(
           settings.first_blood_voice_enabled,
@@ -210,31 +207,14 @@ export function EventSettingsView({ hackathonId }: Props) {
           true,
         ),
       };
-      const saved = await patchSettings(activeId, payload);
-      setSettings(saved);
-      setInfo("Hackathon settings saved.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save settings");
-    } finally {
-      setIsSavingSettings(false);
-    }
-  }
 
-  // Keep the raw value while editing so backspace can clear the field;
-  // only fall back to the default for preview / save.
-  const flagFormatInput =
-    settings.flag_format == null ? DEFAULT_FLAG_FORMAT : String(settings.flag_format);
-  const flagPreview = `${
-    flagFormatInput.trim() || DEFAULT_FLAG_FORMAT
-  }{a1b2c3…}`;
-
-  async function savePlaying() {
-    setError(null);
-    try {
-      const modes = playing.modes;
       const event = playing.event;
-      setPlaying(
-        await patchPlaying(activeId, {
+      // This page edits the Event envelope only (visibleModes=[]). Mode
+      // schedules (CTF / KOTH / A&D) are saved from their own schedule panels
+      // so we do not re-send open-ended mode ends here.
+      const [savedSettings, savedPlaying] = await Promise.all([
+        patchSettings(activeId, settingsPayload),
+        patchPlaying(activeId, {
           is_open: Boolean(playing.is_open),
           show_to_clients: Boolean(playing.show_to_clients),
           is_active: Boolean(playing.is_active),
@@ -259,20 +239,16 @@ export function EventSettingsView({ hackathonId }: Props) {
             isInfinite: Boolean(event?.isInfinite),
           },
           eventPaused: Boolean(event?.isPaused),
-          ctf: modePatchFromBlock(modes?.ctf),
-          koth: {
-            ...(modePatchFromBlock(modes?.koth) ?? {}),
-            ...(modes?.koth?.sessionId
-              ? { sessionId: modes.koth.sessionId }
-              : {}),
-          },
-          attackDefense: modePatchFromBlock(modes?.attackDefense),
         }),
-      );
+      ]);
+      setSettings(savedSettings);
+      setPlaying(savedPlaying);
       notifyPlayingScheduleChanged(activeId);
-      setInfo("Event + mode schedules saved.");
+      setInfo("Settings saved.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save playing");
+      setError(err instanceof Error ? err.message : "Failed to save settings");
+    } finally {
+      setIsSaving(false);
     }
   }
 
@@ -299,10 +275,19 @@ export function EventSettingsView({ hackathonId }: Props) {
   }
 
   function setEventPatch(patch: Partial<NonNullable<PlayingState["event"]>>) {
-    setPlaying((prev) => ({
-      ...prev,
-      event: { ...(prev.event ?? {}), ...patch },
-    }));
+    setPlaying((prev) => {
+      const nextEvent = { ...(prev.event ?? {}), ...patch };
+      if (patch.isInfinite === false && prev.modes) {
+        const modes = { ...prev.modes };
+        for (const key of Object.keys(modes) as (keyof PlayingModes)[]) {
+          const block = modes[key];
+          if (!block) continue;
+          modes[key] = { ...block, isInfinite: false };
+        }
+        return { ...prev, event: nextEvent, modes };
+      }
+      return { ...prev, event: nextEvent };
+    });
   }
 
   function setEventDatetime(field: "start" | "end", localValue: string) {
@@ -348,32 +333,18 @@ export function EventSettingsView({ hackathonId }: Props) {
     }
   }
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "settings", label: "Settings" },
-    { id: "playing", label: "Playing" },
-    ...(isRoot ? [{ id: "admins" as const, label: "Hackathon admins" }] : []),
-  ];
-
   return (
     <div className="w-full">
       <PageHeader
-        eyebrow="Event workspace"
         title="Hackathon · Event settings"
-        description="Hackathon is the Event envelope. CTF / KOTH / A&D clocks live under Playing."
+        actions={
+          !isLoading && canWrite ? (
+            <Button onClick={() => void saveAll()} disabled={isSaving}>
+              {isSaving ? "Saving…" : "Save hackathon settings"}
+            </Button>
+          ) : undefined
+        }
       />
-
-      <StickyToolbar>
-        {tabs.map((t) => (
-          <Button
-            key={t.id}
-            size="sm"
-            variant={tab === t.id ? "primary" : "secondary"}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </Button>
-        ))}
-      </StickyToolbar>
 
       {error ? (
         <div className="mb-3">
@@ -388,25 +359,45 @@ export function EventSettingsView({ hackathonId }: Props) {
 
       {isLoading ? <PageLoader label="Loading settings…" variant="form" /> : null}
 
-      {!isLoading && tab === "settings" ? (
+      {!isLoading ? (
         <div className="space-y-4">
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+          {!canWrite ? (
+            <Alert variant="info">
+              You have read-only access to this event&apos;s settings.
+            </Alert>
+          ) : null}
+
+          <div
+            id="schedule"
+            className="scroll-mt-24 space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4"
+          >
+            <PlayingModeScheduleBoard
+              event={playing.event}
+              modes={playing.modes}
+              scheduleOrder={playing.scheduleOrder}
+              canWrite={canWrite}
+              visibleModes={[]}
+              onEventChange={setEventPatch}
+              onEventDatetimeChange={setEventDatetime}
+              onModeChange={setPlayingMode}
+              onModeDatetimeChange={setPlayingModeDatetime}
+            />
+          </div>
+
+          <div
+            id="flags"
+            className="scroll-mt-24 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5"
+          >
             <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
               Flag format
             </h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Prefix used for dynamically generated challenge flags. Default is{" "}
-              <code className="text-[var(--text)]">{DEFAULT_FLAG_FORMAT}</code>.
-              Spawned machines will use{" "}
-              <code className="text-[var(--text)]">{`PREFIX{hash}`}</code>.
-            </p>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <TextField
                 label="Flag prefix"
                 name="flag_format"
                 value={flagFormatInput}
                 onChange={(e) => setSetting("flag_format", e.target.value)}
-                disabled={!canWrite || isSavingSettings}
+                disabled={!canWrite || isSaving}
                 placeholder={DEFAULT_FLAG_FORMAT}
               />
               <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-3">
@@ -420,46 +411,45 @@ export function EventSettingsView({ hackathonId }: Props) {
             </div>
           </div>
 
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="mb-1 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
+          <div
+            id="first-blood"
+            className="scroll-mt-24 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5"
+          >
+            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
               First blood
             </h2>
-            <p className="mb-3 text-sm text-[var(--text-muted)]">
-              Controls the player-portal first-blood sound/voice for this event.
-              Scoring uses the shared first-blood bonus, not attempt bonuses.
-            </p>
             <FormCheckbox
               label="Play first-blood voice / sound for the solving team"
               checked={asBool(settings.first_blood_voice_enabled, true)}
               onChange={(checked) =>
                 setSetting("first_blood_voice_enabled", checked)
               }
-              disabled={!canWrite || isSavingSettings}
+              disabled={!canWrite || isSaving}
             />
           </div>
 
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="mb-1 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
+          <div
+            id="boards"
+            className="scroll-mt-24 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5"
+          >
+            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
               Public boards
             </h2>
-            <p className="mb-3 text-sm text-[var(--text-muted)]">
-              When off, teams marked testing or load-testing are hidden from
-              leaderboard, scoreboard, KOTH, and live dashboards for this event.
-            </p>
             <FormCheckbox
               label="Show test teams on public boards"
               checked={asBool(settings.show_test_teams, false)}
               onChange={(checked) => setSetting("show_test_teams", checked)}
-              disabled={!canWrite || isSavingSettings}
+              disabled={!canWrite || isSaving}
             />
           </div>
 
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+          <div
+            id="machines"
+            className="scroll-mt-24 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5"
+          >
             <h2 className="mb-1 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
               Machine limits
             </h2>
-      
-        
             {(() => {
               const platformDefaults =
                 settings.platform_defaults &&
@@ -475,466 +465,148 @@ export function EventSettingsView({ hackathonId }: Props) {
                 1,
               );
               return (
-                <>
-                 
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <TextField
-                      label="Container machines per team"
-                      name="per_team_container_machine_limit"
-                      type="number"
-                      value={String(
-                        asNumber(
-                          settings.per_team_container_machine_limit,
-                          defaultContainer,
-                        ),
-                      )}
-                      onChange={(e) =>
-                        setSetting(
-                          "per_team_container_machine_limit",
-                          Number(e.target.value),
-                        )
-                      }
-                      disabled={!canWrite || isSavingSettings}
-                    />
-                    <TextField
-                      label="VM machines per team"
-                      name="per_team_vm_machine_limit"
-                      type="number"
-                      value={String(
-                        asNumber(
-                          settings.per_team_vm_machine_limit,
-                          defaultVm,
-                        ),
-                      )}
-                      onChange={(e) =>
-                        setSetting(
-                          "per_team_vm_machine_limit",
-                          Number(e.target.value),
-                        )
-                      }
-                      disabled={!canWrite || isSavingSettings}
-                    />
-                    <FormCheckbox
-                      label="Enforce container machine limit"
-                      checked={asBool(
-                        settings.is_active_per_team_container_machine_limit,
-                        true,
-                      )}
-                      onChange={(checked) =>
-                        setSetting(
-                          "is_active_per_team_container_machine_limit",
-                          checked,
-                        )
-                      }
-                      disabled={!canWrite || isSavingSettings}
-                    />
-                    <FormCheckbox
-                      label="Enforce VM machine limit"
-                      checked={asBool(
-                        settings.is_active_per_team_vm_machine_limit,
-                        true,
-                      )}
-                      onChange={(checked) =>
-                        setSetting(
-                          "is_active_per_team_vm_machine_limit",
-                          checked,
-                        )
-                      }
-                      disabled={!canWrite || isSavingSettings}
-                    />
-                  </div>
-                </>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <TextField
+                    label="Container machines per team"
+                    name="per_team_container_machine_limit"
+                    type="number"
+                    value={String(
+                      asNumber(
+                        settings.per_team_container_machine_limit,
+                        defaultContainer,
+                      ),
+                    )}
+                    onChange={(e) =>
+                      setSetting(
+                        "per_team_container_machine_limit",
+                        Number(e.target.value),
+                      )
+                    }
+                    disabled={!canWrite || isSaving}
+                  />
+                  <TextField
+                    label="VM machines per team"
+                    name="per_team_vm_machine_limit"
+                    type="number"
+                    value={String(
+                      asNumber(settings.per_team_vm_machine_limit, defaultVm),
+                    )}
+                    onChange={(e) =>
+                      setSetting(
+                        "per_team_vm_machine_limit",
+                        Number(e.target.value),
+                      )
+                    }
+                    disabled={!canWrite || isSaving}
+                  />
+                  <FormCheckbox
+                    label="Enforce container machine limit"
+                    checked={asBool(
+                      settings.is_active_per_team_container_machine_limit,
+                      true,
+                    )}
+                    onChange={(checked) =>
+                      setSetting(
+                        "is_active_per_team_container_machine_limit",
+                        checked,
+                      )
+                    }
+                    disabled={!canWrite || isSaving}
+                  />
+                  <FormCheckbox
+                    label="Enforce VM machine limit"
+                    checked={asBool(
+                      settings.is_active_per_team_vm_machine_limit,
+                      true,
+                    )}
+                    onChange={(checked) =>
+                      setSetting(
+                        "is_active_per_team_vm_machine_limit",
+                        checked,
+                      )
+                    }
+                    disabled={!canWrite || isSaving}
+                  />
+                </div>
               );
             })()}
           </div>
-
-          {canWrite ? (
-            <Button
-              onClick={() => void saveSettings()}
-              disabled={isSavingSettings}
-            >
-              {isSavingSettings ? "Saving…" : "Save hackathon settings"}
-            </Button>
-          ) : (
-            <Alert variant="info">
-              You have read-only access to this event&apos;s settings.
-            </Alert>
-          )}
-        </div>
-      ) : null}
-
-      {!isLoading && tab === "playing" ? (
-        <div className="space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div>
-            <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
-              Playing · Event &amp; mode clocks
-            </h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Set the Hackathon Event window separately from CTF, KOTH, and
-              Attack &amp; Defense. Mode play never uses Event start/end.
-            </p>
-          </div>
-          <FormCheckbox
-            label="Allow team create / join (`is_open`)"
-            description="Players can create or join teams while this is on. Auto-unchecks once when the event starts; check it again anytime to reopen registration (start time alone does not keep registration closed)."
-            checked={Boolean(playing.is_open)}
-            onChange={(checked) =>
-              setPlaying((prev) => ({ ...prev, is_open: checked }))
-            }
-          />
-          <FormCheckbox
-            label="Show event to clients (`show_to_clients`)"
-            description="List this event in the player Events catalog. Turn off to hide it from clients without deleting the event."
-            checked={playing.show_to_clients !== false}
-            onChange={(checked) =>
-              setPlaying((prev) => ({ ...prev, show_to_clients: checked }))
-            }
-          />
-          <FormCheckbox
-            label="Playing active (`is_active`)"
-            checked={Boolean(playing.is_active)}
-            onChange={(checked) =>
-              setPlaying((prev) => ({ ...prev, is_active: checked }))
-            }
-          />
-
-          <div className="space-y-2 border-t border-[var(--border)] pt-3">
-            <h3 className="text-sm font-semibold text-[var(--text)]">
-              Playing enrollment
-            </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Controls whether a newly created event team is attached to the
-              live playing roster immediately, or waits for Haas approval.
-            </p>
-            {(
-              [
-                {
-                  value: "auto" as PlayingEnrollmentMode,
-                  label: "Auto approve for playing",
-                  hint: "Create + enroll attaches the team to the playing roster right away.",
-                },
-                {
-                  value: "admin" as PlayingEnrollmentMode,
-                  label: "Needs admin approval for playing",
-                  hint: "Team is created as pending until an admin adds it to the roster.",
-                },
-              ] as const
-            ).map((opt) => {
-              const checked =
-                (playing.playing_enrollment_mode ?? "auto") === opt.value;
-              return (
-                <label
-                  key={opt.value}
-                  className="flex cursor-pointer gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-3 py-2 text-sm"
-                >
-                  <input
-                    type="radio"
-                    name="playing_enrollment_mode"
-                    className="mt-1"
-                    checked={checked}
-                    disabled={!canWrite}
-                    onChange={() =>
-                      setPlaying((prev) => ({
-                        ...prev,
-                        playing_enrollment_mode: opt.value,
-                      }))
-                    }
-                  />
-                  <span>
-                    <span className="font-medium text-[var(--text)]">
-                      {opt.label}
-                    </span>
-                    <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
-                      {opt.hint}
-                    </span>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-
-          <div className="space-y-2 border-t border-[var(--border)] pt-3">
-            <h3 className="text-sm font-semibold text-[var(--text)]">
-              Audience / access
-            </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Who can see this event in the player catalog and who may
-              create/join teams (still requires registration open above).
-            </p>
-            {(
-              [
-                {
-                  value: "open" as AudienceMode,
-                  label: "Open to everyone",
-                  hint: "Everyone can see the event and register when open.",
-                },
-                {
-                  value: "allowlist_visible" as AudienceMode,
-                  label: "Show only these emails",
-                  hint: "Internal: only listed emails see the event and can register.",
-                },
-                {
-                  value: "allowlist_register" as AudienceMode,
-                  label: "Show to all, registration for emails only",
-                  hint: "Everyone sees the event; only listed emails can create/join.",
-                },
-              ] as const
-            ).map((opt) => {
-              const checked = (playing.audience_mode ?? "open") === opt.value;
-              return (
-                <label
-                  key={opt.value}
-                  className="flex cursor-pointer gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-3 py-2 text-sm"
-                >
-                  <input
-                    type="radio"
-                    name="audience_mode"
-                    className="mt-1"
-                    checked={checked}
-                    disabled={!canWrite}
-                    onChange={() =>
-                      setPlaying((prev) => ({
-                        ...prev,
-                        audience_mode: opt.value,
-                      }))
-                    }
-                  />
-                  <span>
-                    <span className="font-medium text-[var(--text)]">
-                      {opt.label}
-                    </span>
-                    <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
-                      {opt.hint}
-                    </span>
-                  </span>
-                </label>
-              );
-            })}
-            {(playing.audience_mode ?? "open") !== "open" ? (
-              <FormTextarea
-                label="Audience emails"
-                value={playing.audience_emails ?? ""}
-                onChange={(value) =>
-                  setPlaying((prev) => ({ ...prev, audience_emails: value }))
-                }
-                rows={5}
-                disabled={!canWrite}
-                placeholder={"alice@example.com\nbob@company.org"}
+          {isRoot ? (
+            <div id="admins" className="scroll-mt-24 space-y-4 pt-2">
+              <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                Hackathon admins
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Root only — assign platform users as full organizers for this
+                event.
+              </p>
+              <div className="grid gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-3">
+                <TextField
+                  label="User UUID"
+                  name="admin_user"
+                  value={adminUser}
+                  onChange={(e) => setAdminUser(e.target.value)}
+                />
+                <TextField
+                  label="Notes (optional)"
+                  name="admin_notes"
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                />
+                <div className="flex items-end">
+                  <Button
+                    className="w-full"
+                    onClick={() => void onAssignAdmin()}
+                  >
+                    Assign admin
+                  </Button>
+                </div>
+              </div>
+              <DataTable
+                rows={admins}
+                rowKey={(r) => r.id}
+                emptyMessage="No hackathon admin bindings for this event."
+                columns={[
+                  {
+                    key: "user",
+                    header: "User",
+                    render: (row) =>
+                      row.user_detail?.username ||
+                      row.user_detail?.email ||
+                      row.user,
+                  },
+                  {
+                    key: "granted",
+                    header: "Granted",
+                    render: (row) => row.granted_at || "—",
+                  },
+                  {
+                    key: "active",
+                    header: "Active",
+                    render: (row) => (row.is_active === false ? "No" : "Yes"),
+                  },
+                  {
+                    key: "actions",
+                    header: "",
+                    className: "text-right w-12",
+                    render: (row) => (
+                      <RowActionsMenu
+                        label="Admin actions"
+                        items={[
+                          {
+                            id: "revoke",
+                            label: "Revoke",
+                            onClick: () => void onRevokeAdmin(row.id),
+                            destructive: true,
+                          },
+                        ]}
+                      />
+                    ),
+                  },
+                ]}
               />
-            ) : null}
-          </div>
-
-          <Button onClick={() => void savePlaying()} disabled={!canWrite}>
-            Save Event &amp; modes
-          </Button>
-
-          <PlayingModeScheduleBoard
-            event={playing.event}
-            modes={playing.modes}
-            scheduleOrder={playing.scheduleOrder}
-            canWrite={canWrite}
-            visibleModes={["ctf", "koth"]}
-            onEventChange={setEventPatch}
-            onEventDatetimeChange={setEventDatetime}
-            onModeChange={setPlayingMode}
-            onModeDatetimeChange={setPlayingModeDatetime}
-          />
-
-          <div className="grid gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2">
-            <TextField
-              label="Add challenge UUID to live roster"
-              name="roster_chal"
-              value={rosterChallengeId}
-              onChange={(e) => setRosterChallengeId(e.target.value)}
-            />
-            <div className="flex items-end">
-              <Button
-                variant="secondary"
-                disabled={!canWrite || !rosterChallengeId.trim()}
-                onClick={() =>
-                  void (async () => {
-                    try {
-                      await addPlayingChallenges(activeId, [
-                        rosterChallengeId.trim(),
-                      ]);
-                      setRosterChallengeId("");
-                      await load();
-                    } catch (err) {
-                      setError(
-                        err instanceof Error ? err.message : "Roster add failed",
-                      );
-                    }
-                  })()
-                }
-              >
-                Add challenge
-              </Button>
             </div>
-            <TextField
-              label="Add team UUID to live roster"
-              name="roster_team"
-              value={rosterTeamId}
-              onChange={(e) => setRosterTeamId(e.target.value)}
-            />
-            <div className="flex items-end">
-              <Button
-                variant="secondary"
-                disabled={!canWrite || !rosterTeamId.trim()}
-                onClick={() =>
-                  void (async () => {
-                    try {
-                      await addPlayingTeams(activeId, [rosterTeamId.trim()]);
-                      setRosterTeamId("");
-                      await load();
-                    } catch (err) {
-                      setError(
-                        err instanceof Error ? err.message : "Roster add failed",
-                      );
-                    }
-                  })()
-                }
-              >
-                Add team
-              </Button>
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <p className="mb-1 text-xs font-medium text-[var(--text-muted)]">
-                Live challenges ({playing.challenges?.length ?? 0})
-              </p>
-              <ul className="max-h-40 space-y-1 overflow-auto text-xs text-[var(--text)]">
-                {(playing.challenges || []).map((c) => (
-                  <li key={c.id} className="flex items-center justify-between gap-2">
-                    <span>{c.name || c.id}</span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        void (async () => {
-                          try {
-                            await removePlayingChallenge(activeId, c.id);
-                            await load();
-                          } catch (err) {
-                            setError(
-                              err instanceof Error
-                                ? err.message
-                                : "Remove failed",
-                            );
-                          }
-                        })()
-                      }
-                    >
-                      Remove
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <p className="mb-1 text-xs font-medium text-[var(--text-muted)]">
-                Live teams ({playing.teams?.length ?? 0})
-              </p>
-              <ul className="max-h-40 space-y-1 overflow-auto text-xs text-[var(--text)]">
-                {(playing.teams || []).map((t) => (
-                  <li key={t.id} className="flex items-center justify-between gap-2">
-                    <span>{t.name || t.id}</span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        void (async () => {
-                          try {
-                            await removePlayingTeam(activeId, t.id);
-                            await load();
-                          } catch (err) {
-                            setError(
-                              err instanceof Error
-                                ? err.message
-                                : "Remove failed",
-                            );
-                          }
-                        })()
-                      }
-                    >
-                      Remove
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {!isLoading && tab === "admins" && isRoot ? (
-        <div className="space-y-4">
-          <p className="text-xs text-[var(--text-muted)]">
-            Root only — assign platform users as full organizers for this event.
-          </p>
-          <div className="grid gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-3">
-            <TextField
-              label="User UUID"
-              name="admin_user"
-              value={adminUser}
-              onChange={(e) => setAdminUser(e.target.value)}
-            />
-            <TextField
-              label="Notes (optional)"
-              name="admin_notes"
-              value={adminNotes}
-              onChange={(e) => setAdminNotes(e.target.value)}
-            />
-            <div className="flex items-end">
-              <Button className="w-full" onClick={() => void onAssignAdmin()}>
-                Assign admin
-              </Button>
-            </div>
-          </div>
-          <DataTable
-            rows={admins}
-            rowKey={(r) => r.id}
-            emptyMessage="No hackathon admin bindings for this event."
-            columns={[
-              {
-                key: "user",
-                header: "User",
-                render: (row) =>
-                  row.user_detail?.username ||
-                  row.user_detail?.email ||
-                  row.user,
-              },
-              {
-                key: "granted",
-                header: "Granted",
-                render: (row) => row.granted_at || "—",
-              },
-              {
-                key: "active",
-                header: "Active",
-                render: (row) => (row.is_active === false ? "No" : "Yes"),
-              },
-              {
-                key: "actions",
-                header: "",
-                className: "text-right w-12",
-                render: (row) => (
-                  <RowActionsMenu
-                    label="Admin actions"
-                    items={[
-                      {
-                        id: "revoke",
-                        label: "Revoke",
-                        onClick: () => void onRevokeAdmin(row.id),
-                        destructive: true,
-                      },
-                    ]}
-                  />
-                ),
-              },
-            ]}
-          />
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -8,7 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
-import { FormSkeleton } from "@/components/ui/skeleton";
+import { PageLoader } from "@/components/ui/loader";
 import { TextField } from "@/components/ui/text-field";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
 import {
@@ -229,11 +229,7 @@ export function HackathonDetailView({ hackathonId }: HackathonDetailViewProps) {
   }
 
   if (isLoading) {
-    return (
-      <div className="w-full space-y-4">
-        <FormSkeleton fields={8} />
-      </div>
-    );
+    return <PageLoader label="Loading event…" variant="form" />;
   }
 
   if (!hackathon) {

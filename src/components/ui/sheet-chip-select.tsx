@@ -191,7 +191,10 @@ export function SheetChipSelect({
                   }}
                 />
               </div>
-              <ul className="max-h-56 overflow-y-auto p-1">
+              <ul
+                className="overflow-y-auto p-1"
+                style={{ maxHeight: 36 * 7 }}
+              >
                 {filtered.map((opt) => {
                   const active =
                     opt.value.toLowerCase() === value.trim().toLowerCase();

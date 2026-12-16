@@ -303,6 +303,24 @@ export const API_ENDPOINT_GROUPS: ApiEndpointGroup[] = [
         pathTemplate: "/api/haas/catalog/difficulties/",
       },
       {
+        id: "catalog-arena-ranks",
+        name: "Arena ranks",
+        method: "GET",
+        pathTemplate: "/api/haas/catalog/arena-ranks/",
+      },
+      {
+        id: "catalog-skill-trials",
+        name: "Skill trials",
+        method: "GET",
+        pathTemplate: "/api/haas/catalog/skill-trials/",
+      },
+      {
+        id: "catalog-skill-trial-levels",
+        name: "Skill trial levels",
+        method: "GET",
+        pathTemplate: "/api/haas/catalog/skill-trial-levels/",
+      },
+      {
         id: "catalog-categories",
         name: "Categories",
         method: "GET",

@@ -19,6 +19,8 @@ export type ChallengeLinkedHackathon = {
 export type ChallengeSummary = {
   id: string;
   name: string;
+  /** Optional challenge author shown to players when set. */
+  author?: string | null;
   description?: string;
   category?: string | null;
   category_name?: string | null;
@@ -218,6 +220,7 @@ export function removeChallengeFromHackathon(
 
 export type ChallengeCreateInput = {
   name: string;
+  author?: string | null;
   description?: string;
   category?: string | null;
   difficulty_level?: string | null;

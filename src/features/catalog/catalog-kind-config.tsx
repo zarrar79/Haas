@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { Avatar } from "@/components/ui/avatar";
 import type { CatalogItem, CatalogKind } from "@/features/catalog/catalog-api";
 
 type CatalogColumn = {
@@ -8,7 +9,15 @@ type CatalogColumn = {
   render: (row: CatalogItem) => ReactNode;
 };
 
-export type CatalogFieldKind = "text" | "textarea" | "number" | "skill" | "checkbox";
+export type CatalogFieldKind =
+  | "text"
+  | "textarea"
+  | "number"
+  | "skill"
+  | "category"
+  | "skill_trial"
+  | "checkbox"
+  | "image";
 
 export type CatalogFieldDef = {
   key: string;
@@ -44,6 +53,9 @@ function idColumn(): CatalogColumn {
 export const CATALOG_KINDS: { id: CatalogKind; label: string }[] = [
   { id: "challenge-types", label: "Challenge types" },
   { id: "difficulties", label: "Difficulties" },
+  { id: "arena-ranks", label: "Arena ranks" },
+  { id: "skill-trials", label: "Skill trials" },
+  { id: "skill-trial-levels", label: "Skill trial levels" },
   { id: "categories", label: "Categories" },
   { id: "sources", label: "Sources" },
   { id: "hints", label: "Hints" },
@@ -110,11 +122,18 @@ const CONFIG: Record<CatalogKind, CatalogKindMeta> = {
         kind: "number",
         placeholder: "0",
       },
+      {
+        key: "xp",
+        label: "Arena XP",
+        kind: "number",
+        placeholder: "0",
+      },
     ],
     buildPayload: (values) => ({
       name: String(values.name ?? "").trim(),
       description: String(values.description ?? "").trim(),
       score_limit: Number(values.score_limit) || 0,
+      xp: Number(values.xp) || 0,
     }),
     columns: [
       {
@@ -131,6 +150,213 @@ const CONFIG: Record<CatalogKind, CatalogKindMeta> = {
         key: "score_limit",
         header: "Score limit",
         render: (r) => String(r.score_limit ?? "—"),
+      },
+      {
+        key: "xp",
+        header: "Arena XP",
+        render: (r) => String(r.xp ?? 0),
+      },
+      idColumn(),
+    ],
+  },
+  "arena-ranks": {
+    id: "arena-ranks",
+    label: "Arena ranks",
+    singular: "arena rank",
+    createTitle: "Create arena rank",
+    searchTitle: "Search arena ranks",
+    createSubmitLabel: "Create (Root / system.admin)",
+    supportsSkillFilter: false,
+    fields: [
+      { key: "name", label: "Name", kind: "text", required: true, placeholder: "e.g. Contender" },
+      {
+        key: "level",
+        label: "Level",
+        kind: "number",
+        required: true,
+        placeholder: "1",
+      },
+      {
+        key: "minimum_xp",
+        label: "Minimum XP",
+        kind: "number",
+        required: true,
+        placeholder: "0",
+      },
+      {
+        key: "art",
+        label: "Rank insignia",
+        kind: "image",
+      },
+      { key: "is_active", label: "Active", kind: "checkbox" },
+    ],
+    buildPayload: (values) => ({
+      name: String(values.name ?? "").trim(),
+      level: Number(values.level) || 1,
+      minimum_xp: Number(values.minimum_xp) || 0,
+      is_active: values.is_active === undefined ? true : Boolean(values.is_active),
+    }),
+    columns: [
+      {
+        key: "art",
+        header: "Art",
+        render: (r) => {
+          const src = String(r.art_url || r.art || "") || null;
+          if (!src) return "—";
+          return (
+            <Avatar src={src} name={r.name || "Rank"} size="sm" rounded="md" />
+          );
+        },
+      },
+      {
+        key: "name",
+        header: "Name",
+        render: (r) => r.name || r.id,
+      },
+      {
+        key: "level",
+        header: "Level",
+        render: (r) => String(r.level ?? "—"),
+      },
+      {
+        key: "minimum_xp",
+        header: "Min XP",
+        render: (r) => String(r.minimum_xp ?? 0),
+      },
+      {
+        key: "is_active",
+        header: "Active",
+        render: (r) => (r.is_active === false ? "No" : "Yes"),
+      },
+      idColumn(),
+    ],
+  },
+  "skill-trials": {
+    id: "skill-trials",
+    label: "Skill trials",
+    singular: "skill trial",
+    createTitle: "Create skill trial",
+    searchTitle: "Search skill trials",
+    createSubmitLabel: "Create (Root / system.admin)",
+    supportsSkillFilter: false,
+    fields: [
+      {
+        key: "name",
+        label: "Name",
+        kind: "text",
+        required: true,
+        placeholder: "e.g. Exploit Specialist",
+      },
+      {
+        key: "display_order",
+        label: "Display order",
+        kind: "number",
+        placeholder: "0",
+      },
+      {
+        key: "icon",
+        label: "Icon",
+        kind: "image",
+      },
+      { key: "is_active", label: "Active", kind: "checkbox" },
+    ],
+    buildPayload: (values) => ({
+      name: String(values.name ?? "").trim(),
+      display_order: Number(values.display_order) || 0,
+      is_active: values.is_active === undefined ? true : Boolean(values.is_active),
+    }),
+    columns: [
+      {
+        key: "icon",
+        header: "Icon",
+        render: (r) => {
+          const src = String(r.icon_url || r.icon || "") || null;
+          if (!src) return "—";
+          return (
+            <Avatar src={src} name={r.name || "Trial"} size="sm" rounded="md" />
+          );
+        },
+      },
+      {
+        key: "name",
+        header: "Name",
+        render: (r) => r.name || r.id,
+      },
+      {
+        key: "display_order",
+        header: "Order",
+        render: (r) => String(r.display_order ?? 0),
+      },
+      {
+        key: "is_active",
+        header: "Active",
+        render: (r) => (r.is_active === false ? "No" : "Yes"),
+      },
+      idColumn(),
+    ],
+  },
+  "skill-trial-levels": {
+    id: "skill-trial-levels",
+    label: "Skill trial levels",
+    singular: "skill trial level",
+    createTitle: "Create skill trial level",
+    searchTitle: "Search skill trial levels",
+    createSubmitLabel: "Create (Root / system.admin)",
+    supportsSkillFilter: false,
+    fields: [
+      {
+        key: "skill_trial",
+        label: "Skill trial",
+        kind: "skill_trial",
+        required: true,
+      },
+      {
+        key: "name",
+        label: "Name",
+        kind: "text",
+        required: true,
+        placeholder: "e.g. Exploit Specialist 1",
+      },
+      {
+        key: "category",
+        label: "Category",
+        kind: "category",
+        required: true,
+      },
+      {
+        key: "challenge_solved_count",
+        label: "Challenges solved (threshold)",
+        kind: "number",
+        required: true,
+        placeholder: "1",
+      },
+    ],
+    buildPayload: (values) => ({
+      skill_trial: String(values.skill_trial ?? "").trim(),
+      name: String(values.name ?? "").trim(),
+      category: String(values.category ?? "").trim(),
+      challenge_solved_count: Number(values.challenge_solved_count) || 1,
+    }),
+    columns: [
+      {
+        key: "name",
+        header: "Name",
+        render: (r) => r.name || r.id,
+      },
+      {
+        key: "skill_trial",
+        header: "Skill trial",
+        render: (r) => String(r.skill_trial_name ?? r.skill_trial ?? "—"),
+      },
+      {
+        key: "category",
+        header: "Category",
+        render: (r) => String(r.category_name ?? r.category ?? "—"),
+      },
+      {
+        key: "challenge_solved_count",
+        header: "Solves needed",
+        render: (r) => String(r.challenge_solved_count ?? "—"),
       },
       idColumn(),
     ],
@@ -410,7 +636,27 @@ export function getCatalogKindConfig(kind: CatalogKind): CatalogKindMeta {
 export function emptyCatalogFormValues(kind: CatalogKind): Record<string, string | boolean> {
   const values: Record<string, string | boolean> = {};
   for (const field of CONFIG[kind].fields) {
-    values[field.key] = field.kind === "checkbox" ? false : "";
+    if (field.kind === "image") continue;
+    // New active catalog rows default on; visibility flags stay off until set.
+    values[field.key] =
+      field.kind === "checkbox" ? field.key === "is_active" : "";
+  }
+  return values;
+}
+
+export function catalogItemToFormValues(
+  kind: CatalogKind,
+  item: CatalogItem,
+): Record<string, string | boolean> {
+  const values = emptyCatalogFormValues(kind);
+  for (const field of CONFIG[kind].fields) {
+    if (field.kind === "image") continue;
+    const raw = item[field.key];
+    if (field.kind === "checkbox") {
+      values[field.key] = Boolean(raw);
+    } else if (raw !== undefined && raw !== null) {
+      values[field.key] = String(raw);
+    }
   }
   return values;
 }
