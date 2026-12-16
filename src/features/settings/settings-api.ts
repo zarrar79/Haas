@@ -51,6 +51,9 @@ export type ModeSchedulePatch = {
   sessionId?: string;
 };
 
+export type PlayingEnrollmentMode = "auto" | "admin";
+export type AudienceMode = "open" | "allowlist_visible" | "allowlist_register";
+
 export type PlayingState = {
   id?: string;
   /** Allow players to create/join teams. Auto-closes when the event starts. */
@@ -58,6 +61,12 @@ export type PlayingState = {
   /** Show this event in the player Events catalog. */
   show_to_clients?: boolean;
   is_active?: boolean;
+  /** Auto-attach new event teams to playing roster, or require Haas approval. */
+  playing_enrollment_mode?: PlayingEnrollmentMode;
+  /** Who can see the event / who may register. */
+  audience_mode?: AudienceMode;
+  /** Allowlisted emails (one per line) for allowlist audience modes. */
+  audience_emails?: string;
   team_count?: number;
   challenge_count?: number;
   challenges?: Array<{ id: string; name?: string }>;
@@ -78,6 +87,9 @@ export type PlayingPatchBody = {
   is_open?: boolean;
   show_to_clients?: boolean;
   is_active?: boolean;
+  playing_enrollment_mode?: PlayingEnrollmentMode;
+  audience_mode?: AudienceMode;
+  audience_emails?: string;
   /** Hackathon = Event envelope (not CTF). */
   event?: EventSchedulePatch;
   eventPaused?: boolean;

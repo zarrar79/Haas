@@ -45,6 +45,9 @@ export type SystemUser = {
   is_staff?: boolean;
   is_verified?: boolean;
   email_verified?: boolean;
+  admin_approved?: boolean;
+  admin_approved_at?: string | null;
+  admin_approved_by?: string | null;
   is_lms_user?: boolean;
   phone_number?: string | null;
   gender?: string | null;
@@ -117,6 +120,7 @@ export function getSystemStats() {
 export function listSystemUsers(filters?: {
   search?: string;
   is_block?: string;
+  admin_approved?: string;
   /** Referer id, slug, or "none". */
   referer?: string;
   /** Users created or updated by staff / Root. */
@@ -151,6 +155,7 @@ export type SystemUserUpdateInput = Partial<{
   is_active: boolean;
   is_verified: boolean;
   email_verified: boolean;
+  admin_approved: boolean;
   is_lms_user: boolean;
 }>;
 
@@ -208,6 +213,20 @@ export function unblockSystemUser(userId: string) {
   return haasSend<unknown>(`system/users/${userId}/unblock`, {
     method: "POST",
     body: {},
+  });
+}
+
+export function approveSystemUser(userId: string) {
+  return haasSend<SystemUser>(`system/users/${userId}/approve`, {
+    method: "POST",
+    body: {},
+  });
+}
+
+export function rejectSystemUserRegistration(userId: string, reason?: string) {
+  return haasSend<SystemUser>(`system/users/${userId}/reject-registration`, {
+    method: "POST",
+    body: reason ? { reason } : {},
   });
 }
 
@@ -399,6 +418,7 @@ export type PlatformSettings = {
   is_lms_enabled: boolean;
   lms_disabled_message: string;
   disposable_namespace_idle_minutes: number;
+  require_registration_approval: boolean;
   updated_at?: string;
 };
 
@@ -406,6 +426,7 @@ export type PlatformSettingsUpdate = Partial<{
   is_lms_enabled: boolean;
   lms_disabled_message: string;
   disposable_namespace_idle_minutes: number;
+  require_registration_approval: boolean;
 }>;
 
 /** TEMPORARY EVENT FEATURE — referer allow-list gate (see accounts/referer_gate.py). */

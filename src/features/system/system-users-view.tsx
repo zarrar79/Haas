@@ -25,8 +25,10 @@ import {
   type RefererItem,
 } from "@/features/catalog/catalog-api";
 import {
+  approveSystemUser,
   blockSystemUser,
   listSystemUsers,
+  rejectSystemUserRegistration,
   unblockSystemUser,
   type SystemUser,
 } from "@/features/system/system-api";
@@ -36,6 +38,7 @@ import { userLabel } from "@/lib/assigned-events";
 
 type BlockFilter = "all" | "blocked" | "not_blocked";
 type StaffFilter = "all" | "staff" | "non_staff";
+type ApprovalFilter = "all" | "pending" | "approved";
 
 export function SystemUsersView() {
   const router = useRouter();
@@ -45,6 +48,7 @@ export function SystemUsersView() {
   const { search, setSearch, debouncedSearch, focusId, clearDeepSearch } =
     useSectionSearch();
   const [blockFilter, setBlockFilter] = useState<BlockFilter>("all");
+  const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>("all");
   const [organizationFilter, setOrganizationFilter] = useState("");
   const [staffFilter, setStaffFilter] = useState<StaffFilter>("all");
   const [refererFilter, setRefererFilter] = useState("");
@@ -76,6 +80,12 @@ export function SystemUsersView() {
               : blockFilter === "not_blocked"
                 ? "false"
                 : undefined,
+          admin_approved:
+            approvalFilter === "pending"
+              ? "false"
+              : approvalFilter === "approved"
+                ? "true"
+                : undefined,
           referer: refererFilter || undefined,
         }),
       );
@@ -85,7 +95,7 @@ export function SystemUsersView() {
     } finally {
       setIsLoading(false);
     }
-  }, [blockFilter, debouncedSearch, refererFilter, router]);
+  }, [approvalFilter, blockFilter, debouncedSearch, refererFilter, router]);
 
   useEffect(() => {
     void load();
@@ -118,6 +128,38 @@ export function SystemUsersView() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unblock failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function onApprove(user: SystemUser) {
+    setBusyId(user.id);
+    try {
+      await approveSystemUser(user.id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Approve failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function onRejectRegistration(user: SystemUser) {
+    const reason = await prompt({
+      title: "Reject registration",
+      message: `Reject registration for ${user.username || user.email || user.id}? They will not be able to sign in.`,
+      label: "Rejection reason",
+      defaultValue: "Registration rejected by administrator.",
+      confirmLabel: "Reject",
+    });
+    if (reason == null) return;
+    setBusyId(user.id);
+    try {
+      await rejectSystemUserRegistration(user.id, reason);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Reject failed");
     } finally {
       setBusyId(null);
     }
@@ -181,6 +223,16 @@ export function SystemUsersView() {
           <option value="all">All</option>
           <option value="blocked">Blocked</option>
           <option value="not_blocked">Not blocked</option>
+        </FilterSelect>
+
+        <FilterSelect
+          label="Approval"
+          value={approvalFilter}
+          onChange={(v) => setApprovalFilter(v as ApprovalFilter)}
+        >
+          <option value="all">All</option>
+          <option value="pending">Pending approval</option>
+          <option value="approved">Approved</option>
         </FilterSelect>
 
         <FilterTextField
@@ -280,6 +332,16 @@ export function SystemUsersView() {
               ),
           },
           {
+            key: "approval",
+            header: "Approval",
+            render: (row) =>
+              row.admin_approved === false ? (
+                <Badge tone="warning">Pending</Badge>
+              ) : (
+                <Badge tone="success">Approved</Badge>
+              ),
+          },
+          {
             key: "staff",
             header: "Staff",
             render: (row) =>
@@ -361,6 +423,22 @@ export function SystemUsersView() {
                         disabled: busyId === row.id,
                         onClick: () => void onBlock(row),
                       },
+                  ...(row.admin_approved === false
+                    ? [
+                        {
+                          id: "approve",
+                          label: "Approve registration",
+                          disabled: busyId === row.id,
+                          onClick: () => void onApprove(row),
+                        },
+                        {
+                          id: "reject",
+                          label: "Reject registration",
+                          disabled: busyId === row.id,
+                          onClick: () => void onRejectRegistration(row),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             ),

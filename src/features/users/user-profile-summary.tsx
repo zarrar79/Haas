@@ -68,6 +68,11 @@ export function UserProfileSummary({ user, compact }: Props) {
             ) : (
               <Badge tone="success">Active</Badge>
             )}
+            {user.admin_approved === false ? (
+              <Badge tone="warning">Pending approval</Badge>
+            ) : (
+              <Badge tone="success">Approved</Badge>
+            )}
             {user.is_verified ? <Badge tone="success">Verified</Badge> : null}
             {user.user_type ? <Badge>{user.user_type}</Badge> : null}
             {user.skill_type ? <Badge>{user.skill_type}</Badge> : null}
@@ -100,6 +105,14 @@ export function UserProfileSummary({ user, compact }: Props) {
             <DetailItem
               label="Email verified"
               value={user.email_verified ? "Yes" : "No"}
+            />
+            <DetailItem
+              label="Admin approved"
+              value={user.admin_approved === false ? "Pending" : "Yes"}
+            />
+            <DetailItem
+              label="Approved at"
+              value={formatDate(user.admin_approved_at)}
             />
             <DetailItem
               label="Phone confirmed"

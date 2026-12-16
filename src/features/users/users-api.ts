@@ -41,6 +41,8 @@ export type EventUser = {
   is_active?: boolean;
   is_verified?: boolean;
   email_verified?: boolean;
+  admin_approved?: boolean;
+  admin_approved_at?: string | null;
   email_confirmed?: boolean;
   two_factor_enabled?: boolean;
   lockout_enabled?: boolean;

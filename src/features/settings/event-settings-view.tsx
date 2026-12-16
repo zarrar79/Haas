@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
-import { FormCheckbox } from "@/components/ui/form-fields";
+import { FormCheckbox, FormTextarea } from "@/components/ui/form-fields";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageLoader } from "@/components/ui/loader";
 import { StickyToolbar } from "@/components/ui/sticky-toolbar";
@@ -29,6 +29,8 @@ import {
   type EventSettings,
   type ModeScheduleBlock,
   type ModeSchedulePatch,
+  type AudienceMode,
+  type PlayingEnrollmentMode,
   type PlayingModes,
   type PlayingState,
 } from "@/features/settings/settings-api";
@@ -236,6 +238,14 @@ export function EventSettingsView({ hackathonId }: Props) {
           is_open: Boolean(playing.is_open),
           show_to_clients: Boolean(playing.show_to_clients),
           is_active: Boolean(playing.is_active),
+          playing_enrollment_mode:
+            playing.playing_enrollment_mode === "admin" ? "admin" : "auto",
+          audience_mode:
+            playing.audience_mode === "allowlist_visible" ||
+            playing.audience_mode === "allowlist_register"
+              ? playing.audience_mode
+              : "open",
+          audience_emails: playing.audience_emails ?? "",
           event: {
             start:
               event?.start == null
@@ -566,7 +576,7 @@ export function EventSettingsView({ hackathonId }: Props) {
           </div>
           <FormCheckbox
             label="Allow team create / join (`is_open`)"
-            description="Players can create or join teams while this is on. Defaults to open before the event starts and auto-unchecks when the event starts."
+            description="Players can create or join teams while this is on. Auto-unchecks once when the event starts; check it again anytime to reopen registration (start time alone does not keep registration closed)."
             checked={Boolean(playing.is_open)}
             onChange={(checked) =>
               setPlaying((prev) => ({ ...prev, is_open: checked }))
@@ -587,6 +597,133 @@ export function EventSettingsView({ hackathonId }: Props) {
               setPlaying((prev) => ({ ...prev, is_active: checked }))
             }
           />
+
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <h3 className="text-sm font-semibold text-[var(--text)]">
+              Playing enrollment
+            </h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Controls whether a newly created event team is attached to the
+              live playing roster immediately, or waits for Haas approval.
+            </p>
+            {(
+              [
+                {
+                  value: "auto" as PlayingEnrollmentMode,
+                  label: "Auto approve for playing",
+                  hint: "Create + enroll attaches the team to the playing roster right away.",
+                },
+                {
+                  value: "admin" as PlayingEnrollmentMode,
+                  label: "Needs admin approval for playing",
+                  hint: "Team is created as pending until an admin adds it to the roster.",
+                },
+              ] as const
+            ).map((opt) => {
+              const checked =
+                (playing.playing_enrollment_mode ?? "auto") === opt.value;
+              return (
+                <label
+                  key={opt.value}
+                  className="flex cursor-pointer gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-3 py-2 text-sm"
+                >
+                  <input
+                    type="radio"
+                    name="playing_enrollment_mode"
+                    className="mt-1"
+                    checked={checked}
+                    disabled={!canWrite}
+                    onChange={() =>
+                      setPlaying((prev) => ({
+                        ...prev,
+                        playing_enrollment_mode: opt.value,
+                      }))
+                    }
+                  />
+                  <span>
+                    <span className="font-medium text-[var(--text)]">
+                      {opt.label}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
+                      {opt.hint}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <h3 className="text-sm font-semibold text-[var(--text)]">
+              Audience / access
+            </h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Who can see this event in the player catalog and who may
+              create/join teams (still requires registration open above).
+            </p>
+            {(
+              [
+                {
+                  value: "open" as AudienceMode,
+                  label: "Open to everyone",
+                  hint: "Everyone can see the event and register when open.",
+                },
+                {
+                  value: "allowlist_visible" as AudienceMode,
+                  label: "Show only these emails",
+                  hint: "Internal: only listed emails see the event and can register.",
+                },
+                {
+                  value: "allowlist_register" as AudienceMode,
+                  label: "Show to all, registration for emails only",
+                  hint: "Everyone sees the event; only listed emails can create/join.",
+                },
+              ] as const
+            ).map((opt) => {
+              const checked = (playing.audience_mode ?? "open") === opt.value;
+              return (
+                <label
+                  key={opt.value}
+                  className="flex cursor-pointer gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-3 py-2 text-sm"
+                >
+                  <input
+                    type="radio"
+                    name="audience_mode"
+                    className="mt-1"
+                    checked={checked}
+                    disabled={!canWrite}
+                    onChange={() =>
+                      setPlaying((prev) => ({
+                        ...prev,
+                        audience_mode: opt.value,
+                      }))
+                    }
+                  />
+                  <span>
+                    <span className="font-medium text-[var(--text)]">
+                      {opt.label}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
+                      {opt.hint}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+            {(playing.audience_mode ?? "open") !== "open" ? (
+              <FormTextarea
+                label="Audience emails"
+                value={playing.audience_emails ?? ""}
+                onChange={(value) =>
+                  setPlaying((prev) => ({ ...prev, audience_emails: value }))
+                }
+                rows={5}
+                disabled={!canWrite}
+                placeholder={"alice@example.com\nbob@company.org"}
+              />
+            ) : null}
+          </div>
+
           <Button onClick={() => void savePlaying()} disabled={!canWrite}>
             Save Event &amp; modes
           </Button>

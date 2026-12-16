@@ -13,8 +13,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { usePlatformDialog } from "@/components/ui/platform-dialog-provider";
 import { TextField } from "@/components/ui/text-field";
 import {
+  approveSystemUser,
   blockSystemUser,
   getSystemUser,
+  rejectSystemUserRegistration,
   unblockSystemUser,
   updateSystemUser,
   type SystemUser,
@@ -207,6 +209,42 @@ export function SystemUserDetailView({ userId }: { userId: string }) {
     }
   }
 
+  async function approveRegistration() {
+    if (!user) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await approveSystemUser(user.id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Approve failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rejectRegistration() {
+    if (!user) return;
+    const reason = await prompt({
+      title: "Reject registration",
+      message: `Reject registration for ${userLabel(user)}? They will not be able to sign in.`,
+      label: "Rejection reason",
+      defaultValue: "Registration rejected by administrator.",
+      confirmLabel: "Reject",
+    });
+    if (reason == null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await rejectSystemUserRegistration(user.id, reason);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Reject failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (isLoading) return <PageLoader />;
 
   if (!user || !form || !profile) {
@@ -246,6 +284,25 @@ export function SystemUserDetailView({ userId }: { userId: string }) {
               </>
             ) : (
               <>
+                {user.admin_approved === false ? (
+                  <>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void approveRegistration()}
+                    >
+                      Approve registration
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void rejectRegistration()}
+                    >
+                      Reject
+                    </Button>
+                  </>
+                ) : null}
                 <Button
                   size="sm"
                   variant="secondary"
@@ -268,9 +325,21 @@ export function SystemUserDetailView({ userId }: { userId: string }) {
       <div className="flex flex-wrap gap-2">
         {user.is_block ? <Badge tone="danger">Blocked</Badge> : null}
         {user.is_active === false ? <Badge>Inactive</Badge> : <Badge tone="success">Active</Badge>}
+        {user.admin_approved === false ? (
+          <Badge tone="warning">Pending approval</Badge>
+        ) : (
+          <Badge tone="success">Approved</Badge>
+        )}
         {user.is_staff ? <Badge tone="success">Staff</Badge> : null}
         {user.is_verified ? <Badge tone="success">Verified</Badge> : <Badge>Unverified</Badge>}
       </div>
+
+      {user.admin_approved === false ? (
+        <Alert variant="info">
+          This account is waiting for administrator approval before the player
+          can sign in.
+        </Alert>
+      ) : null}
 
       {user.is_block ? (
         <Alert variant="error">
