@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BiCalendarEvent,
   BiChip,
   BiGroup,
   BiHelpCircle,
@@ -11,8 +12,7 @@ import {
   BiUser,
 } from "react-icons/bi";
 
-import { InlineLoader } from "@/components/ui/loader";
-import { useEffectiveHackathonId } from "@/features/events/use-effective-hackathon-id";
+import { Loader } from "@/components/ui/loader";
 import {
   runGlobalSearch,
   SEARCH_TYPE_LABELS,
@@ -26,6 +26,7 @@ const TYPE_ICONS: Record<GlobalSearchResultType, typeof BiSearch> = {
   user: BiUser,
   machine: BiServer,
   question: BiHelpCircle,
+  event: BiCalendarEvent,
 };
 
 type Props = {
@@ -37,49 +38,68 @@ type Props = {
 export function GlobalSearchBar({
   className = "",
   inputClassName = "",
-  placeholder = "Search users, teams, challenges, machines, questions…",
+  placeholder = "Search across all events…",
 }: Props) {
-  const effectiveHackathonId = useEffectiveHackathonId();
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [open, setOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [results, setResults] = useState<GlobalSearchResult[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loadedFor, setLoadedFor] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const requestIdRef = useRef(0);
+
+  const trimmed = query.trim();
+  const awaitingDebounce = Boolean(trimmed) && trimmed !== debounced;
+  const searching = awaitingDebounce || isLoading;
+  const showPanel = open && Boolean(trimmed);
+  // Full-panel loader only while we don't yet have results for this query.
+  const showPanelLoader = searching && loadedFor !== trimmed;
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(query.trim()), 320);
+    const timer = window.setTimeout(() => setDebounced(trimmed), 280);
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [trimmed]);
 
-  const load = useCallback(async () => {
-    if (!debounced) {
+  useEffect(() => {
+    if (!trimmed) {
       setResults([]);
       setError(null);
+      setLoadedFor("");
       setIsLoading(false);
       return;
     }
+    if (trimmed !== loadedFor) {
+      setResults([]);
+      setError(null);
+    }
+  }, [trimmed, loadedFor]);
 
+  const load = useCallback(async (q: string) => {
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     setError(null);
     try {
-      setResults(await runGlobalSearch(effectiveHackathonId, debounced));
+      const next = await runGlobalSearch(q);
+      if (requestId !== requestIdRef.current) return;
+      setResults(next);
+      setLoadedFor(q);
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : "Search failed");
       setResults([]);
+      setLoadedFor(q);
     } finally {
-      setIsLoading(false);
+      if (requestId === requestIdRef.current) setIsLoading(false);
     }
-  }, [debounced, effectiveHackathonId]);
+  }, []);
 
   useEffect(() => {
-    if (open && debounced) void load();
-    if (!debounced) {
-      setResults([]);
-      setIsLoading(false);
-    }
-  }, [open, debounced, load]);
+    if (!open || !debounced) return;
+    if (debounced === loadedFor) return;
+    void load(debounced);
+  }, [open, debounced, loadedFor, load]);
 
   useEffect(() => {
     function onDocClick(event: MouseEvent) {
@@ -91,17 +111,16 @@ export function GlobalSearchBar({
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [open]);
 
-  const showPanel = open;
-
   return (
-    <div ref={rootRef} className={`relative w-full ${className}`}>
+    <div ref={rootRef} className={`relative min-w-0 ${className || "w-full"}`}>
       <input
         type="search"
         value={query}
         placeholder={placeholder}
-        className={`w-full rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--input-bg)] py-2.5 pl-4 pr-11 text-sm font-medium text-[var(--text)] shadow-[var(--shadow-sm)] outline-none transition placeholder:text-[var(--text-subtle)] focus:border-[var(--accent)]/40 focus:shadow-md ${inputClassName}`}
+        className={`w-full rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--input-bg)] py-2.5 pl-4 pr-11 text-sm font-medium text-[var(--text)] shadow-[var(--shadow-sm)] outline-none transition placeholder:text-[var(--text-subtle)] focus:border-[var(--accent)]/40 focus:shadow-md [&::-webkit-search-decoration]:appearance-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-results-button]:appearance-none [&::-webkit-search-results-decoration]:appearance-none ${inputClassName}`}
         aria-label="Deep search"
         aria-expanded={showPanel}
+        aria-busy={searching}
         aria-controls="global-search-results"
         onFocus={() => setOpen(true)}
         onChange={(e) => {
@@ -112,36 +131,26 @@ export function GlobalSearchBar({
           if (e.key === "Escape") setOpen(false);
         }}
       />
-      <BiSearch className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-lg text-[var(--text-muted)]" />
+      <BiSearch
+        className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-lg text-[var(--text-muted)]"
+        aria-hidden
+      />
 
-      <div
-        id="global-search-results"
-        className={`dropdown-panel absolute left-0 right-0 top-[calc(100%+0.5rem)] z-50 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-lg)] ${
-          showPanel ? "dropdown-panel-open" : ""
-        }`}
-      >
-        {showPanel ? (
+      {showPanel ? (
+        <div
+          id="global-search-results"
+          className="dropdown-panel dropdown-panel-open absolute left-0 right-0 top-[calc(100%+0.5rem)] z-50 w-full overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-lg)]"
+        >
           <div className="max-h-[min(70vh,420px)] overflow-y-auto p-2">
-            <p className="px-2 py-1.5 text-[0.65rem] font-bold uppercase tracking-wide text-[var(--text-muted)]">
-              {effectiveHackathonId
-                ? "Deep search in active event"
-                : "Platform search (select an event for machines & questions)"}
-            </p>
-
-            {isLoading ? (
-              <div className="flex justify-center py-8">
-                <InlineLoader label="Searching workspace…" />
+            {showPanelLoader ? (
+              <div className="flex justify-center py-10">
+                <Loader size="sm" label="Searching…" />
               </div>
-            ) : !debounced ? (
-              <p className="px-3 py-6 text-sm text-[var(--text-muted)]">
-                Search users, teams, challenges, machines, IP addresses, and
-                questions across the active event.
-              </p>
             ) : error ? (
               <p className="px-3 py-4 text-sm text-[var(--danger)]">{error}</p>
             ) : results.length === 0 ? (
               <p className="px-3 py-6 text-sm text-[var(--text-muted)]">
-                No matches for &quot;{debounced}&quot;.
+                No matches for &quot;{loadedFor || trimmed}&quot;.
               </p>
             ) : (
               <ul className="divide-y divide-[var(--border)]">
@@ -179,8 +188,8 @@ export function GlobalSearchBar({
               </ul>
             )}
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

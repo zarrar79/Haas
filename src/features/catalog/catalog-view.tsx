@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { PageHeader } from "@/components/ui/page-header";
 import { ListPageStat, ListPageStats } from "@/components/ui/list-page-stats";
+import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { FilterSelect, FilterTextField, StickyToolbar } from "@/components/ui/sticky-toolbar";
 import {
   listCatalog,
@@ -32,6 +34,7 @@ export function CatalogView() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<CatalogItem | null>(null);
 
   const config = useMemo(() => getCatalogKindConfig(kind), [kind]);
 
@@ -91,6 +94,12 @@ export function CatalogView() {
   const hasFilters = Boolean(debouncedSearch || skillFilter);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading catalog…"
+    >
     <div className="w-full">
       <PageHeader eyebrow="Platform" title="Catalog" />
 
@@ -167,7 +176,12 @@ export function CatalogView() {
           </div>
 
           <div className="flex shrink-0 items-end pb-0.5">
-            <Button onClick={() => setCreateOpen(true)}>
+            <Button
+              onClick={() => {
+                setEditingItem(null);
+                setCreateOpen(true);
+              }}
+            >
               Create {config.singular}
             </Button>
           </div>
@@ -185,15 +199,42 @@ export function CatalogView() {
         rows={rows}
         rowKey={(r) => r.id}
         emptyMessage={`No ${config.label.toLowerCase()}.`}
-        columns={config.columns}
+        columns={[
+          ...config.columns,
+          {
+            key: "actions",
+            header: "",
+            className: "text-right w-12",
+            render: (r) => (
+              <RowActionsMenu
+                label={`Actions for ${config.singular} ${r.id}`}
+                items={[
+                  {
+                    id: "edit",
+                    label: "Edit",
+                    onClick: () => {
+                      setEditingItem(r);
+                      setCreateOpen(true);
+                    },
+                  },
+                ]}
+              />
+            ),
+          },
+        ]}
       />
 
       <CatalogCreateModal
         open={createOpen}
         kind={kind}
-        onClose={() => setCreateOpen(false)}
+        item={editingItem}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingItem(null);
+        }}
         onCreated={() => void load()}
       />
     </div>
+    </PageGate>
   );
 }

@@ -18,6 +18,33 @@ export type AdEventStatus =
   | "paused"
   | "ended";
 
+/** Per-event rules (backend `AdEventRules`). Probing rules reach the scorer within
+ * seconds; scoring rules apply from the next round. */
+export type AdEventRules = {
+  // Probing
+  uptime_check_interval_sec: number;
+  /** Seconds between entitled (direct) checks of each owner-checked service (min 30). */
+  direct_check_interval_sec: number;
+  direct_probes_enabled: boolean;
+  entitled_checks_enabled: boolean;
+  machine_warmup_max_sec: number;
+  indirect_probe_timeout_sec: number;
+  direct_probe_timeout_sec: number;
+  entitled_check_timeout_sec: number;
+  entitled_retries: number;
+  entitled_retry_delay_sec: number;
+  // Scoring (copied onto each round when it starts)
+  uptime_score_cap: number;
+  credit_unmeasured_checks: boolean;
+  timeout_counts_as_down: boolean;
+  option_a_enabled: boolean;
+  option_a_down_ratio: number;
+  // Submissions and VM trust
+  flag_submit_rate_per_min: number;
+  require_vm_pinning: boolean;
+  entitled_auto_sync: boolean;
+};
+
 export type AdEvent = {
   id: string;
   /** Owning hackathon (PlayingHackathon.attack_defense); null = not linked to an event. */
@@ -30,9 +57,11 @@ export type AdEvent = {
   status: AdEventStatus | string;
   total_rounds: number;
   round_duration_sec: number;
-  uptime_check_interval_sec?: number;
-  /** Seconds between entitled (direct) checks of each owner-checked service (min 30). */
-  direct_check_interval_sec?: number;
+  rules?: AdEventRules;
+  /** Event's own flag prefix; "" = inherit the hackathon's flag format. */
+  flag_prefix?: string;
+  /** Prefix newly planted flags use: flag_prefix, else the hackathon's, else CYBERRANGE. */
+  effective_flag_prefix?: string;
   start_datetime?: string | null;
   end_datetime?: string | null;
   duration_minutes?: number | null;
@@ -48,12 +77,25 @@ export type AdEventWrite = {
   status?: string;
   total_rounds?: number;
   round_duration_sec?: number;
-  uptime_check_interval_sec?: number;
-  /** Seconds between entitled (direct) checks of each owner-checked service (min 30). */
-  direct_check_interval_sec?: number;
+  rules?: Partial<AdEventRules>;
+  /** "" = inherit the hackathon's flag format. Applies to flags planted from then on. */
+  flag_prefix?: string;
   start_datetime?: string | null;
   is_active?: boolean;
 };
+
+/**
+ * The prefix the backend stores for `input` (same cleaning as
+ * `normalize_flag_format`): trailing braces stripped, only letters, digits,
+ * `_` and `-` kept. "" when nothing usable is left (= inherit).
+ */
+export function cleanAdFlagPrefix(input: string): string {
+  return input
+    .trim()
+    .replace(/[{}]+$/, "")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/g, "");
+}
 
 export type AdPause = {
   id: string;
@@ -64,7 +106,6 @@ export type AdPause = {
   duration?: string | null;
   duration_seconds?: number;
   after_round?: number | null;
-  round_time?: string | null;
   status: string;
   created_at?: string;
   updated_at?: string;
@@ -74,7 +115,6 @@ export type AdPauseWrite = {
   start_time?: string | null;
   duration_sec: number;
   after_round?: number | null;
-  round_time?: string | null;
   status?: string;
 };
 
@@ -83,7 +123,6 @@ export type AdNamespace = {
   name: string;
   ip_pool?: string;
   is_active?: boolean;
-  status?: string;
 };
 
 export type AdChallenge = {
@@ -198,6 +237,14 @@ export type AdMachine = {
   enrol_attempts?: number;
   enrol_next_attempt_at?: string | null;
   enrol_error?: string;
+  /**
+   * Automatic entitled-credential sync: failed attempts since it last worked, when it
+   * tries next, why the last one failed, and whether it stopped for an operator.
+   */
+  entitled_sync_attempts?: number;
+  entitled_sync_next_attempt_at?: string | null;
+  entitled_sync_error?: string;
+  entitled_sync_halted?: boolean;
   services?: AdService[];
   services_up?: number;
   services_down?: number;
@@ -276,14 +323,25 @@ export type AdRound = {
 
 export type AdFlagSubmission = {
   id: string;
+  /** Round of the flag submitted (``FlagSubmission.round``). */
+  round: string;
+  round_number?: number;
   defender_team: string;
+  defender_team_name?: string | null;
   attacker_team: string;
+  attacker_team_name?: string | null;
   service: string;
+  service_name?: string | null;
+  service_slot?: string | null;
   is_valid: boolean;
   attack_score?: number;
   negative_score?: number;
   submit_time?: string;
+  /** Submitted flag value (same as ``flag``). */
   flag?: string;
+  submitted_flag?: string | null;
+  /** Planted / canonical flag for defender + service + round. */
+  correct_flag?: string | null;
 };
 
 /** Raw probe blob from scorer drain (`ad_uptime_check`). */
@@ -692,6 +750,13 @@ export function setAdMachineEntitled(id: string, slots?: string[]) {
   >(`ad/machines/${id}/entitled/set`, { method: "POST", body: slots?.length ? { slots } : {} });
 }
 
+/** Fresh credentials only for the slots the VM does not hold in sync (`result` null: none needed). */
+export function syncAdMachineEntitled(id: string) {
+  return haasSend<
+    AdEntitledState & { result: { generation: number; result: string | null; services: string[] } | null }
+  >(`ad/machines/${id}/entitled/sync`, { method: "POST", body: {} });
+}
+
 export function listAdServices(filters?: {
   challenge?: string;
   category?: string;
@@ -855,12 +920,54 @@ export function listAdTeamScores(filters?: {
   });
 }
 
+/* ---- Score adjustments (manual points per team and round) ---- */
+
+export type AdScoreAdjustment = {
+  id: string;
+  playing_team: string;
+  team_name?: string;
+  round: string;
+  round_number?: number;
+  /** Positive adds points, negative deducts. */
+  points: number;
+  reason: string;
+  /** False once removed (kept for the record, no longer counted). */
+  is_active: boolean;
+  created_by_username?: string | null;
+  created_at?: string;
+};
+
+export function listAdScoreAdjustments(filters?: { event?: string; is_active?: string }) {
+  return haasList<AdScoreAdjustment>("ad/score-adjustments", {
+    event: filters?.event,
+    is_active: filters?.is_active,
+    limit: "200",
+  });
+}
+
+/** ``round`` omitted: the playing's ongoing round, else its latest. */
+export function createAdScoreAdjustment(body: {
+  playing_team: string;
+  round?: string;
+  points: number;
+  reason: string;
+}) {
+  return haasSend<AdScoreAdjustment>("ad/score-adjustments", { method: "POST", body });
+}
+
+/** Removes (deactivates) the adjustment; the team's round score is recomputed. */
+export function removeAdScoreAdjustment(id: string) {
+  return haasSend<unknown>(`ad/score-adjustments/${id}`, { method: "DELETE" });
+}
+
 export function listAdFlagSubmissions(filters?: {
+  event?: string;
   attacker_team?: string;
   defender_team?: string;
   service?: string;
 }) {
   return haasList<AdFlagSubmission>("ad/flag-submissions", {
+    event: filters?.event,
     attacker_team: filters?.attacker_team,
     defender_team: filters?.defender_team,
     service: filters?.service,

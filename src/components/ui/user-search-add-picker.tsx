@@ -173,7 +173,9 @@ export function UserSearchAddPicker({
 
   return (
     <div className="space-y-3" ref={rootRef}>
-      <p className="text-sm font-medium text-[var(--text)]">{label}</p>
+      {label ? (
+        <p className="text-sm font-medium text-[var(--text)]">{label}</p>
+      ) : null}
 
       <div className="relative">
         <button

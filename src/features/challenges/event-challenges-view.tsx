@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import {
   BulkActionBar,
@@ -97,8 +98,8 @@ type Row = {
   isActive?: boolean | null;
   createdInId?: string | null;
   createdInName?: string | null;
-  createdById?: string | null;
-  createdByLabel?: string | null;
+  /** Challenge author (player-facing), not the Haas creator account. */
+  author?: string | null;
   createdAt?: string | null;
   /** On the live playing roster for the scoped event (CTF only). */
   isAdded: boolean;
@@ -120,6 +121,8 @@ type EventChallengesViewProps = {
   syncUrl?: boolean;
   eyebrow?: string;
   title?: string;
+  /** Lock the list to one challenge kind (hides Kind filter; skips the other kind). */
+  kindScope?: Exclude<KindFilter, "all">;
 };
 
 function asId(value: unknown): string | null {
@@ -136,12 +139,6 @@ function formatCreatedAt(value?: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString();
-}
-
-function createdByLabel(detail?: ChallengeSummary["created_by_detail"], id?: string | null) {
-  if (!detail && !id) return null;
-  const name = [detail?.name, detail?.last_name].filter(Boolean).join(" ").trim();
-  return name || detail?.username || detail?.email || id || null;
 }
 
 function toRow(
@@ -181,11 +178,7 @@ function toRow(
       typeof challenge.is_active === "boolean" ? challenge.is_active : null,
     createdInId: challenge.created_in || challenge.created_in_hackathon?.id || null,
     createdInName: createdIn,
-    createdById: challenge.created_by || challenge.created_by_detail?.id || null,
-    createdByLabel: createdByLabel(
-      challenge.created_by_detail,
-      challenge.created_by,
-    ),
+    author: challenge.author?.trim() || null,
     createdAt: challenge.created_at || null,
     isAdded: opts?.isAdded ?? false,
     playingHackathonIds: playingIds,
@@ -211,7 +204,7 @@ function adToRow(challenge: AdChallenge): Row {
     isActive:
       typeof challenge.is_active === "boolean" ? challenge.is_active : null,
     createdInName: null,
-    createdByLabel: null,
+    author: null,
     createdAt: null,
     isAdded: false,
     playingHackathonIds: [],
@@ -226,12 +219,14 @@ export function EventChallengesView({
   syncUrl = true,
   eyebrow = "Event workspace",
   title = "Challenges",
+  kindScope,
 }: EventChallengesViewProps) {
   const router = useRouter();
   const { confirm, alert } = usePlatformDialog();
   const { setSelectedHackathonId } = useSelectedEvent();
   const { me, isPlatformOperator, isEventOnlyAdmin } = useHaasAccess();
   const assignedHackathons = getAssignedHackathons(me);
+  const lockedKind = kindScope ?? null;
 
   const [hackathons, setHackathons] = useState<Hackathon[]>([]);
   const [activeId, setActiveId] = useState<string>(
@@ -243,7 +238,9 @@ export function EventChallengesView({
   const { search, setSearch, debouncedSearch, focusId, clearDeepSearch } =
     useSectionSearch();
   const [membership, setMembership] = useState<MembershipFilter>("all");
-  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  const [kindFilter, setKindFilter] = useState<KindFilter>(
+    lockedKind ?? "all",
+  );
   const [categoryFilter, setCategoryFilter] = useState("");
   const [difficultyFilter, setDifficultyFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -351,39 +348,52 @@ export function EventChallengesView({
       let playing: ChallengeSummary[] = [];
       let adChallenges: AdChallenge[] = [];
 
+      const includeCtf = lockedKind !== "ad";
+      const includeAd = lockedKind !== "ctf";
+
       // Omit is_active: AdChallengeViewSet does not support "all" — any other
       // value (including "all") is treated as is_active=false and hides live templates.
-      const adListPromise = listAdChallenges({
-        search: debouncedSearch || undefined,
-      }).catch((err) => {
-        console.error("[challenges] Failed to load A&D challenges", err);
-        return [] as AdChallenge[];
-      });
+      const adListPromise = includeAd
+        ? listAdChallenges({
+            search: debouncedSearch || undefined,
+          }).catch((err) => {
+            console.error("[challenges] Failed to load A&D challenges", err);
+            return [] as AdChallenge[];
+          })
+        : Promise.resolve([] as AdChallenge[]);
 
       if (isAllScope) {
+        const ctfPromise = includeCtf
+          ? listAllChallenges(apiFilters)
+          : Promise.resolve([] as ChallengeSummary[]);
         [allChallenges, adChallenges] = await Promise.all([
-          listAllChallenges(apiFilters),
+          ctfPromise,
           adListPromise,
-        ]);
-        setInfo(
-          "Showing CTF and Attack & Defense challenges. Select a hackathon to manage CTF playing roster membership.",
-        );
+        ]); 
       } else {
+        const ctfBundle = includeCtf
+          ? Promise.all([
+              listAllChallenges({
+                ...apiFilters,
+                hackathon: activeId,
+              }),
+              listPlayingChallenges(activeId, {
+                search: debouncedSearch || undefined,
+                limit: "200",
+              }),
+            ])
+          : Promise.resolve([[], []] as [
+              ChallengeSummary[],
+              ChallengeSummary[],
+            ]);
         [[allChallenges, playing], adChallenges] = await Promise.all([
-          Promise.all([
-            listAllChallenges({
-              ...apiFilters,
-              hackathon: activeId,
-            }),
-            listPlayingChallenges(activeId, {
-              search: debouncedSearch || undefined,
-              limit: "200",
-            }),
-          ]),
+          ctfBundle,
           adListPromise,
         ]);
         setInfo(
-          "CTF challenges are scoped to this event’s catalog/roster. A&D templates are global and listed here for convenience.",
+          lockedKind
+            ? null
+            : "CTF challenges are scoped to this event’s catalog/roster. A&D templates are global and listed here for convenience.",
         );
       }
 
@@ -452,7 +462,15 @@ export function EventChallengesView({
     } finally {
       setIsLoading(false);
     }
-  }, [activeId, apiFilters, debouncedSearch, hackathons, isAllScope, router]);
+  }, [
+    activeId,
+    apiFilters,
+    debouncedSearch,
+    hackathons,
+    isAllScope,
+    lockedKind,
+    router,
+  ]);
 
   useEffect(() => {
     void load();
@@ -534,7 +552,7 @@ export function EventChallengesView({
 
   function clearFilters() {
     clearDeepSearch();
-    setKindFilter("all");
+    setKindFilter(lockedKind ?? "all");
     setMembership("all");
     setCategoryFilter("");
     setDifficultyFilter("");
@@ -912,6 +930,14 @@ export function EventChallengesView({
     }
     setEditingChallengeId(null);
     setEditingAdChallengeId(null);
+    if (lockedKind === "ctf") {
+      setShowCtfCreate(true);
+      return;
+    }
+    if (lockedKind === "ad") {
+      setShowAdCreate(true);
+      return;
+    }
     setShowTypePicker(true);
   }
 
@@ -961,7 +987,7 @@ export function EventChallengesView({
   const hasActiveFilters =
     Boolean(search.trim()) ||
     Boolean(focusId) ||
-    kindFilter !== "all" ||
+    (!lockedKind && kindFilter !== "all") ||
     membership !== "all" ||
     Boolean(categoryFilter) ||
     Boolean(difficultyFilter) ||
@@ -970,6 +996,12 @@ export function EventChallengesView({
     dynamicFilter !== "all";
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading challenges…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow={eyebrow}
@@ -995,10 +1027,14 @@ export function EventChallengesView({
         footer={
           <ListPageStats>
             <ListPageStat label="Total" value={rows.length} />
-            <ListPageStatsDot />
-            <ListPageStat label="CTF" value={ctfRows.length} />
-            <ListPageStatsDot />
-            <ListPageStat label="A&D" value={adRows.length} tone="accent" />
+            {!lockedKind ? (
+              <>
+                <ListPageStatsDot />
+                <ListPageStat label="CTF" value={ctfRows.length} />
+                <ListPageStatsDot />
+                <ListPageStat label="A&D" value={adRows.length} tone="accent" />
+              </>
+            ) : null}
             <ListPageStatsDot />
             <ListPageStat label="Shown" value={pageRows.length} />
             {!isAllScope ? (
@@ -1054,15 +1090,17 @@ export function EventChallengesView({
           placeholder="Name, category, type…"
         />
 
-        <FilterSelect
-          label="Kind"
-          value={kindFilter}
-          onChange={(v) => setKindFilter(v as KindFilter)}
-        >
-          <option value="all">All</option>
-          <option value="ctf">CTF</option>
-          <option value="ad">Attack &amp; Defense</option>
-        </FilterSelect>
+        {!lockedKind ? (
+          <FilterSelect
+            label="Kind"
+            value={kindFilter}
+            onChange={(v) => setKindFilter(v as KindFilter)}
+          >
+            <option value="all">All</option>
+            <option value="ctf">CTF</option>
+            <option value="ad">Attack &amp; Defense</option>
+          </FilterSelect>
+        ) : null}
 
         {!isAllScope ? (
           <FilterSelect
@@ -1150,7 +1188,7 @@ export function EventChallengesView({
       <ChallengeTypePickerModal
         open={showTypePicker}
         onClose={() => setShowTypePicker(false)}
-        allowAd={isPlatformOperator}
+        allowAd={isPlatformOperator && lockedKind !== "ctf"}
         onPick={(kind) => {
           setShowTypePicker(false);
           if (kind === "ad") {
@@ -1310,7 +1348,7 @@ export function EventChallengesView({
                 <th className="px-4 py-3">Delivery</th>
                 <th className="px-4 py-3">Active</th>
                 <th className="px-4 py-3">Created in</th>
-                <th className="px-4 py-3">Created by</th>
+                <th className="px-4 py-3">Author</th>
                 <th className="px-4 py-3">Created at</th>
                 <th className="px-4 py-3">Playing in</th>
                 {!isAllScope ? (
@@ -1406,7 +1444,7 @@ export function EventChallengesView({
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs text-[var(--text)]">
-                    {row.createdByLabel || (
+                    {row.author || (
                       <span className="text-[var(--text-muted)]">—</span>
                     )}
                   </td>
@@ -1531,5 +1569,6 @@ export function EventChallengesView({
         </div>
       )}
     </div>
+    </PageGate>
   );
 }

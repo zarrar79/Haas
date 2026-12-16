@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FORM_CONTROL_CLASS } from "@/components/ui/form-control";
 import { FormSelect } from "@/components/ui/form-fields";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { MarkdownContent } from "@/components/ui/markdown-content";
 import { Loader } from "@/components/ui/loader";
 import { ModalShell } from "@/components/ui/modal-shell";
@@ -26,6 +27,7 @@ import {
   reEnrolAdMachine,
   setAdMachineEntitled,
   spawnAdMachine,
+  syncAdMachineEntitled,
   stopAdChallenge,
   stopAdMachine,
   updateAdChallenge,
@@ -1385,24 +1387,19 @@ export function ChallengeDetailPanel({
                       className="border-t border-[var(--border)] align-middle"
                     >
                       <td className="px-2 py-1.5">
-                        <select
-                          className={`${FORM_CONTROL_CLASS} w-[4.5rem] py-1 text-xs`}
-                          value={row.slot}
-                          disabled={!canWrite}
-                          onChange={(e) =>
-                            updateDraft(row.key, { slot: e.target.value })
-                          }
-                        >
-                          {SERVICE_SLOTS.filter(
+                        <SearchableSelect
+                          options={SERVICE_SLOTS.filter(
                             (s) =>
                               s === row.slot ||
                               !services.some((other) => other.slot === s),
-                          ).map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
+                          ).map((s) => ({ value: s, label: s }))}
+                          value={row.slot}
+                          disabled={!canWrite}
+                          onChange={(slot) => updateDraft(row.key, { slot })}
+                          minWidthClass="w-[4.5rem]"
+                          triggerClassName={`${FORM_CONTROL_CLASS} py-1 text-xs`}
+                          searchPlaceholder="Search…"
+                        />
                       </td>
                       <td className="px-2 py-1.5">
                         <input
@@ -1416,23 +1413,26 @@ export function ChallengeDetailPanel({
                         />
                       </td>
                       <td className="px-2 py-1.5">
-                        <select
-                          className={`${FORM_CONTROL_CLASS} min-w-[8rem] py-1 text-xs`}
+                        <SearchableSelect
+                          options={[
+                            ...(!row.category
+                              ? [{ value: "", label: "Select…" }]
+                              : []),
+                            ...categories.map((c) => ({
+                              value: c.id,
+                              label: c.name || c.id,
+                            })),
+                          ]}
                           value={row.category}
                           disabled={!canWrite || !categories.length}
-                          onChange={(e) =>
-                            updateDraft(row.key, { category: e.target.value })
+                          onChange={(category) =>
+                            updateDraft(row.key, { category })
                           }
-                        >
-                          {!row.category ? (
-                            <option value="">Select…</option>
-                          ) : null}
-                          {categories.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="Select…"
+                          minWidthClass="min-w-[8rem] w-[8rem]"
+                          triggerClassName={`${FORM_CONTROL_CLASS} py-1 text-xs`}
+                          searchPlaceholder="Search…"
+                        />
                       </td>
                       <td className="px-2 py-1.5">
                         <input
@@ -1457,22 +1457,22 @@ export function ChallengeDetailPanel({
                       </td>
                       <td className="px-2 py-1.5">
                         <div className="flex gap-1">
-                          <select
-                            className={`${FORM_CONTROL_CLASS} w-[7rem] py-1 text-xs`}
+                          <SearchableSelect
+                            options={ENTITLED_TYPES.map((t) => ({
+                              value: t.value,
+                              label: t.label,
+                            }))}
                             value={row.entitled_type}
                             disabled={!canWrite}
-                            onChange={(e) =>
+                            onChange={(entitled_type) =>
                               updateDraft(row.key, {
-                                entitled_type: e.target.value as EntitledType,
+                                entitled_type: entitled_type as EntitledType,
                               })
                             }
-                          >
-                            {ENTITLED_TYPES.map((t) => (
-                              <option key={t.value} value={t.value}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </select>
+                            minWidthClass="w-[7rem]"
+                            triggerClassName={`${FORM_CONTROL_CLASS} py-1 text-xs`}
+                            searchPlaceholder="Search…"
+                          />
                           {row.entitled_type ? (
                             <input
                               className={`${FORM_CONTROL_CLASS} min-w-[6rem] py-1 text-xs`}
@@ -1629,7 +1629,9 @@ export function ChallengeDetailPanel({
         </div>
         <div className="max-h-[60vh] space-y-3 overflow-y-auto px-4 py-4">
           {flagViewer?.loading ? (
-            <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+            <div className="flex justify-center py-8">
+              <Loader size="md" label="Loading flags…" />
+            </div>
           ) : null}
           {flagViewer?.error ? (
             <Alert variant="error">{flagViewer.error}</Alert>
@@ -1828,36 +1830,23 @@ function SecretRow({
 
 const VM_API_TRUST: Record<
   NonNullable<AdMachine["vm_api_trust"]>,
-  { label: string; tone: "neutral" | "success" | "danger" | "warning"; help: string }
+  { label: string; tone: "neutral" | "success" | "danger" | "warning" }
 > = {
   pinned: {
     label: "Pinned",
-    tone: "success",
-    help:
-      "Only the certificate this VM proved at enrolment is accepted. A different one is " +
-      "rejected before the token is sent (scorer health: cert_rejected); its checks count " +
-      "as unknown, not down.",
+    tone: "success"
   },
   not_enrolled: {
     label: "Not enrolled",
     tone: "warning",
-    help:
-      "The VM proves its certificate once it has finished booting; enrolment retries " +
-      "automatically. No flags or uptime checks until then.",
   },
   unverified: {
     label: "Unverified",
     tone: "neutral",
-    help:
-      "This image has no enrolment key, so its API is reached without a certificate " +
-      "check (like curl -k).",
   },
   cannot_pin: {
     label: "Cannot pin",
     tone: "danger",
-    help:
-      "This image has no enrolment key while pinning is required: no flags or uptime " +
-      "checks. Deploy an image that can prove its certificate.",
   },
 };
 
@@ -1880,18 +1869,22 @@ const ENTITLED_SECRET_LABELS: Record<string, string> = {
 
 /**
  * Entitled-staff credentials of one machine: reveal (audited), check the VM
- * (`GET /infra/v1/entitled`) and set / rotate (`PUT`). All operator-triggered.
+ * (`GET /infra/v1/entitled`), sync (fill the slots not in sync, as the automatic
+ * pass does) and set / rotate (`PUT`).
  */
 function MachineEntitledSection({
   machine,
   canWrite,
   onMessage,
   onError,
+  onSaved,
 }: {
   machine: AdMachine;
   canWrite: boolean;
   onMessage: (text: string) => void;
   onError: (text: string) => void;
+  /** Reload the machine (its automatic sync state changed). */
+  onSaved: () => void | Promise<void>;
 }) {
   const { confirm } = usePlatformDialog();
   const [state, setState] = useState<AdEntitledState | null>(null);
@@ -1940,8 +1933,22 @@ function MachineEntitledSection({
       onMessage(
         `Entitled generation ${result.generation} ${result.result || "accepted"} on the VM.`,
       );
+      await onSaved();
     }, "Set failed");
   };
+
+  const sync = () =>
+    run(async () => {
+      const { result, ...held } = await syncAdMachineEntitled(machine.id);
+      setState(held);
+      setChecks(null);
+      onMessage(
+        result
+          ? `Entitled generation ${result.generation} ${result.result || "accepted"} on the VM.`
+          : "Every owner-checked service is already in sync.",
+      );
+      await onSaved();
+    }, "Sync failed");
 
   const toggle = (slot: string) =>
     setSelected((prev) => {
@@ -1974,16 +1981,36 @@ function MachineEntitledSection({
           Check VM
         </Button>
         {canWrite ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || !running}
+            onClick={() => void sync()}
+            title="New credentials only for the services the VM does not hold in sync"
+          >
+            Sync now
+          </Button>
+        ) : null}
+        {canWrite ? (
           <Button size="sm" disabled={busy || !running} onClick={() => void rotate()}>
             {selected.size ? `Set / rotate ${selected.size}` : "Set / rotate all"}
           </Button>
         ) : null}
       </div>
-      <p className="text-xs text-[var(--text-muted)]">
-        Staff credentials per owner-checked service (type set on the challenge&apos;s
-        services). The VM holds only verifiers; secrets stay here. Showing them is
-        audited. New credentials are a new generation; a redeploy or stop discards them.
-      </p>
+      {machine.entitled_sync_halted ? (
+        <p className="text-xs text-[var(--danger)]">
+          Automatic sync stopped: {machine.entitled_sync_error || "no detail"}. Fix the cause,
+          then Sync now or Set resumes it.
+        </p>
+      ) : machine.entitled_sync_error ? (
+        <p className="text-xs text-[var(--text-muted)]">
+          Automatic sync retrying ({machine.entitled_sync_attempts ?? 0} failed so far):{" "}
+          {machine.entitled_sync_error}
+          {machine.entitled_sync_next_attempt_at
+            ? ` · next ${formatDate(machine.entitled_sync_next_attempt_at)}`
+            : ""}
+        </p>
+      ) : null}
       {state && slots.length === 0 ? (
         <p className="text-xs text-[var(--text-muted)]">
           No service of this challenge declares an entitled staff type.
@@ -2363,6 +2390,7 @@ export function MachineDetailPanel({
           setMessage(null);
           setError(text);
         }}
+        onSaved={onSaved}
       />
     </PanelChrome>
     </>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import { CopyableText } from "@/components/ui/copyable-text";
 import { DataTable } from "@/components/ui/data-table";
@@ -132,6 +133,12 @@ export function SystemActivityView() {
   }, [load]);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading activity…"
+    >
     <div className="space-y-3">
       <StickyToolbar
         layout="stack"
@@ -236,5 +243,6 @@ export function SystemActivityView() {
         ]}
       />
     </div>
+    </PageGate>
   );
 }

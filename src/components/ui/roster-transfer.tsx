@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,8 +11,10 @@ export type RosterItem = {
   meta?: string;
 };
 
-const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
-const DEFAULT_PAGE_SIZE = 20;
+/** Row block (~label+meta) + gap between rows — keeps ~N rows in view. */
+const ROW_HEIGHT_PX = 58;
+const DEFAULT_VISIBLE_ROWS = 10;
+const PANEL_PAD = "px-4 py-3";
 
 type Props = {
   title: string;
@@ -22,8 +24,8 @@ type Props = {
   availableLabel?: string;
   addedLabel?: string;
   busy?: boolean;
-  pageSizeOptions?: readonly number[];
-  defaultPageSize?: number;
+  /** How many rows stay visible before the list scrolls. */
+  visibleRows?: number;
   onAdd: (ids: string[]) => Promise<void> | void;
   onRemove: (ids: string[]) => Promise<void> | void;
 };
@@ -39,72 +41,6 @@ function filterItems(items: RosterItem[], q: string) {
   );
 }
 
-function ColumnPagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-  onPageSizeChange,
-  pageSizeOptions,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (size: number) => void;
-  pageSizeOptions: readonly number[];
-}) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const from = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const to = Math.min(safePage * pageSize, total);
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2 text-[11px] text-[var(--text-muted)] sm:px-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span>
-          {from}–{to} of {total}
-        </span>
-        <label className="flex items-center gap-1">
-          <span>Rows</span>
-          <select
-            className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--input-bg)] px-1.5 py-1 text-[11px] text-[var(--text)] outline-none"
-            value={pageSize}
-            onChange={(e) => onPageSizeChange(Number(e.target.value))}
-          >
-            {pageSizeOptions.map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="flex items-center gap-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={safePage <= 1}
-          onClick={() => onPageChange(safePage - 1)}
-        >
-          Prev
-        </Button>
-        <span className="min-w-[3.5rem] text-center font-medium text-[var(--text)]">
-          {safePage}/{totalPages}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={safePage >= totalPages}
-          onClick={() => onPageChange(safePage + 1)}
-        >
-          Next
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 function Column({
   title,
   count,
@@ -117,11 +53,7 @@ function Column({
   onDoubleClick,
   emptyText,
   tone,
-  page,
-  pageSize,
-  onPageChange,
-  onPageSizeChange,
-  pageSizeOptions,
+  visibleRows,
   disabled,
 }: {
   title: string;
@@ -135,57 +67,50 @@ function Column({
   onDoubleClick: (id: string) => void;
   emptyText: string;
   tone: "available" | "added";
-  page: number;
-  pageSize: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (size: number) => void;
-  pageSizeOptions: readonly number[];
+  visibleRows: number;
   disabled?: boolean;
 }) {
-  const totalPages = Math.max(1, Math.ceil(items.length / pageSize) || 1);
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const pageItems = items.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize,
-  );
-  const allVisibleSelected =
-    pageItems.length > 0 && pageItems.every((item) => selected.has(item.id));
+  const allSelected =
+    items.length > 0 && items.every((item) => selected.has(item.id));
+  const listMaxHeight = visibleRows * ROW_HEIGHT_PX;
 
   return (
     <div
-      className={`flex min-h-[22rem] flex-col rounded-[var(--radius-lg)] border bg-[var(--surface)] ${
+      className={`flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border bg-[var(--surface)] ${
         tone === "added"
           ? "border-[var(--accent)]/25"
           : "border-[var(--border)]"
       }`}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2.5 sm:px-4">
+      <div
+        className={`flex items-center justify-between gap-3 border-b border-[var(--border)] ${PANEL_PAD}`}
+      >
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-[var(--text)]">
             {title}
           </p>
-          <p className="text-[11px] text-[var(--text-muted)]">
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
             {count} total · double-click to move
           </p>
         </div>
         <Badge tone={tone === "added" ? "success" : "neutral"}>{count}</Badge>
       </div>
 
-      <div className="border-b border-[var(--border)] px-3 py-2 sm:px-4">
+      <div className={`border-b border-[var(--border)] ${PANEL_PAD}`}>
         <input
           value={search}
           onChange={(e) => onSearch(e.target.value)}
           placeholder={`Search ${title.toLowerCase()}…`}
           className="w-full rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--input-bg)] px-3 py-2 text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-subtle)] focus:border-[var(--accent)]/40"
         />
-        <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="mt-2.5 flex items-center justify-between gap-3">
           <button
             type="button"
             className="text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-40"
             onClick={onToggleAll}
-            disabled={pageItems.length === 0 || disabled}
+            disabled={items.length === 0 || disabled}
           >
-            {allVisibleSelected ? "Clear page" : "Select page"}
+            {allSelected ? "Clear all" : "Select all"}
           </button>
           <span className="text-[11px] text-[var(--text-muted)]">
             {selected.size} selected
@@ -193,60 +118,56 @@ function Column({
         </div>
       </div>
 
-      <ul className="flex-1 space-y-1 overflow-y-auto px-2 py-2 sm:px-3">
-        {pageItems.length === 0 ? (
-          <li className="px-2 py-8 text-center text-xs text-[var(--text-muted)]">
-            {emptyText}
-          </li>
-        ) : (
-          pageItems.map((item) => {
-            const checked = selected.has(item.id);
-            return (
-              <li key={item.id}>
-                <label
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-md)] border px-2.5 py-2 transition ${
-                    checked
-                      ? "border-[var(--accent)]/40 bg-[var(--accent-muted)]"
-                      : "border-transparent hover:border-[var(--border)] hover:bg-[var(--surface-hover)]"
-                  } ${disabled ? "pointer-events-none opacity-60" : ""}`}
-                  onDoubleClick={(e) => {
-                    e.preventDefault();
-                    if (!disabled) onDoubleClick(item.id);
-                  }}
-                  title="Double-click to move"
-                >
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={checked}
-                    disabled={disabled}
-                    onChange={() => onToggle(item.id)}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-[var(--text)]">
-                      {item.label}
-                    </span>
-                    {item.meta ? (
-                      <span className="block truncate text-[11px] text-[var(--text-muted)]">
-                        {item.meta}
+      <div
+        className="haas-thin-scroll overflow-y-auto overscroll-contain px-4"
+        style={{ maxHeight: listMaxHeight }}
+      >
+        <ul className="space-y-2 py-3">
+          {items.length === 0 ? (
+            <li className="py-10 text-center text-xs text-[var(--text-muted)]">
+              {emptyText}
+            </li>
+          ) : (
+            items.map((item) => {
+              const checked = selected.has(item.id);
+              return (
+                <li key={item.id}>
+                  <label
+                    className={`flex min-h-[52px] cursor-pointer items-center gap-3 rounded-[var(--radius-md)] border px-3.5 py-2.5 transition ${
+                      checked
+                        ? "border-[var(--accent)]/40 bg-[var(--accent-muted)]"
+                        : "border-[var(--border)]/60 bg-[var(--bg)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
+                    } ${disabled ? "pointer-events-none opacity-60" : ""}`}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      if (!disabled) onDoubleClick(item.id);
+                    }}
+                    title="Double-click to move"
+                  >
+                    <input
+                      type="checkbox"
+                      className="shrink-0"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={() => onToggle(item.id)}
+                    />
+                    <span className="min-w-0 flex-1 py-0.5">
+                      <span className="block truncate text-sm font-medium leading-snug text-[var(--text)]">
+                        {item.label}
                       </span>
-                    ) : null}
-                  </span>
-                </label>
-              </li>
-            );
-          })
-        )}
-      </ul>
-
-      <ColumnPagination
-        page={safePage}
-        pageSize={pageSize}
-        total={items.length}
-        onPageChange={onPageChange}
-        onPageSizeChange={onPageSizeChange}
-        pageSizeOptions={pageSizeOptions}
-      />
+                      {item.meta ? (
+                        <span className="mt-1 block truncate text-[11px] leading-snug text-[var(--text-muted)]">
+                          {item.meta}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                </li>
+              );
+            })
+          )}
+        </ul>
+      </div>
     </div>
   );
 }
@@ -259,8 +180,7 @@ export function RosterTransfer({
   availableLabel = "Available",
   addedLabel = "Added",
   busy = false,
-  pageSizeOptions = PAGE_SIZE_OPTIONS,
-  defaultPageSize = DEFAULT_PAGE_SIZE,
+  visibleRows = DEFAULT_VISIBLE_ROWS,
   onAdd,
   onRemove,
 }: Props) {
@@ -271,10 +191,6 @@ export function RosterTransfer({
   );
   const [selectedAdded, setSelectedAdded] = useState<Set<string>>(new Set());
   const [localBusy, setLocalBusy] = useState(false);
-  const [availablePage, setAvailablePage] = useState(1);
-  const [addedPage, setAddedPage] = useState(1);
-  const [availablePageSize, setAvailablePageSize] = useState(defaultPageSize);
-  const [addedPageSize, setAddedPageSize] = useState(defaultPageSize);
 
   const availableView = useMemo(
     () => filterItems(available, availableSearch),
@@ -284,14 +200,6 @@ export function RosterTransfer({
     () => filterItems(added, addedSearch),
     [added, addedSearch],
   );
-
-  useEffect(() => {
-    setAvailablePage(1);
-  }, [availableSearch, availablePageSize, available.length]);
-
-  useEffect(() => {
-    setAddedPage(1);
-  }, [addedSearch, addedPageSize, added.length]);
 
   const isBusy = busy || localBusy;
 
@@ -348,25 +256,18 @@ export function RosterTransfer({
     }
   }
 
-  const availablePageItems = availableView.slice(
-    (availablePage - 1) * availablePageSize,
-    availablePage * availablePageSize,
-  );
-  const addedPageItems = addedView.slice(
-    (addedPage - 1) * addedPageSize,
-    addedPage * addedPageSize,
-  );
-
   return (
-    <section className="space-y-3">
+    <section className="space-y-4">
       <div className="min-w-0">
         <h3 className="text-base font-semibold text-[var(--text)]">{title}</h3>
         {description ? (
-          <p className="mt-1 text-xs text-[var(--text-muted)]">{description}</p>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+            {description}
+          </p>
         ) : null}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_auto_1fr] lg:items-stretch">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_auto_1fr] lg:items-stretch">
         <Column
           title={availableLabel}
           count={available.length}
@@ -378,24 +279,16 @@ export function RosterTransfer({
             toggle(selectedAvailable, id, setSelectedAvailable)
           }
           onToggleAll={() =>
-            toggleAll(
-              availablePageItems,
-              selectedAvailable,
-              setSelectedAvailable,
-            )
+            toggleAll(availableView, selectedAvailable, setSelectedAvailable)
           }
           onDoubleClick={(id) => void addSelected([id])}
           emptyText="No available items."
           tone="available"
-          page={availablePage}
-          pageSize={availablePageSize}
-          onPageChange={setAvailablePage}
-          onPageSizeChange={setAvailablePageSize}
-          pageSizeOptions={pageSizeOptions}
+          visibleRows={visibleRows}
           disabled={isBusy}
         />
 
-        <div className="flex flex-row items-center justify-center gap-2 lg:flex-col lg:px-1">
+        <div className="flex flex-row items-center justify-center gap-2 px-1 py-2 lg:flex-col lg:px-2 lg:py-0">
           <Button
             size="sm"
             disabled={isBusy || selectedAvailable.size === 0}
@@ -424,16 +317,12 @@ export function RosterTransfer({
           selected={selectedAdded}
           onToggle={(id) => toggle(selectedAdded, id, setSelectedAdded)}
           onToggleAll={() =>
-            toggleAll(addedPageItems, selectedAdded, setSelectedAdded)
+            toggleAll(addedView, selectedAdded, setSelectedAdded)
           }
           onDoubleClick={(id) => void removeSelected([id])}
           emptyText="Nothing on the playing roster yet."
           tone="added"
-          page={addedPage}
-          pageSize={addedPageSize}
-          onPageChange={setAddedPage}
-          onPageSizeChange={setAddedPageSize}
-          pageSizeOptions={pageSizeOptions}
+          visibleRows={visibleRows}
           disabled={isBusy}
         />
       </div>

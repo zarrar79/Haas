@@ -1,6 +1,6 @@
 /**
  * Client-side AD wall-clock end formula — must match
- * cyberrange/src/apps/ad/ad_scorer_services/timing.py
+ * cyberrange/src/apps/ad/services/events/timing.py
  *
  * play_seconds = total_rounds × round_duration_sec  (fixed competition length)
  * end = start + play_seconds + sum(pause_durations)  (pauses are extra wall-clock)

@@ -1,6 +1,12 @@
+"use client";
+
 import type { InputHTMLAttributes, ReactNode } from "react";
 
 import { FILTER_CONTROL_CLASS } from "@/components/ui/form-control";
+import {
+  optionsFromSelectChildren,
+  SearchableSelect,
+} from "@/components/ui/searchable-select";
 
 /** Full-bleed sticky shell — opaque, no table bleed-through while scrolling. */
 export const STICKY_TOOLBAR_OUTER_CLASS =
@@ -85,15 +91,22 @@ export function FilterSelect({
   className?: string;
   children: ReactNode;
 }) {
+  const options = optionsFromSelectChildren(children);
+  const placeholder =
+    options.find((o) => o.value === "")?.label ||
+    options[0]?.label ||
+    "Select…";
+
   return (
     <FilterField label={label} className={className}>
-      <select
-        className={FILTER_CONTROL_CLASS}
+      <SearchableSelect
+        options={options}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {children}
-      </select>
+        onChange={onChange}
+        placeholder={placeholder}
+        minWidthClass="w-full min-w-[8.75rem]"
+        triggerClassName={FILTER_CONTROL_CLASS}
+      />
     </FilterField>
   );
 }

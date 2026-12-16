@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,6 +85,12 @@ export function OrganizationsView() {
   const filtered = useMemo(() => rows, [rows]);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading organizations…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow="Platform"
@@ -222,5 +229,6 @@ export function OrganizationsView() {
         />
       ) : null}
     </div>
+    </PageGate>
   );
 }

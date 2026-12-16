@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -162,6 +163,12 @@ export function EventSponsorsView({ hackathonId, embedded = false }: Props) {
   );
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={catalog.length > 0}
+      variant="table"
+      label="Loading sponsors…"
+    >
     <div className="w-full space-y-3">
       {!embedded ? (
         <PageHeader
@@ -294,5 +301,6 @@ export function EventSponsorsView({ hackathonId, embedded = false }: Props) {
         }}
       />
     </div>
+    </PageGate>
   );
 }

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -60,6 +61,7 @@ import {
 } from "@/features/teams/add-team-member-modal";
 import { TeamEditMembersPanel } from "@/features/teams/team-edit-members-panel";
 import { TeamNetworkPolicyCell } from "@/features/teams/team-network-policy-cell";
+import { TeamProgressModal } from "@/features/teams/team-progress-modal";
 import { eventUserDetailPath } from "@/features/users/users-api";
 import { redirectIfUnauthorized } from "@/lib/client-api";
 import { hackathonLabel } from "@/lib/display-name";
@@ -237,7 +239,6 @@ export function TeamFormModal({
   const [description, setDescription] = useState("");
   const [affiliation, setAffiliation] = useState("");
   const [website, setWebsite] = useState("");
-  const [registerAs, setRegisterAs] = useState("red");
   const [teamType, setTeamType] = useState("actual");
   const [isActive, setIsActive] = useState(true);
   const [createdForIds, setCreatedForIds] = useState<string[]>([]);
@@ -267,7 +268,6 @@ export function TeamFormModal({
       setDescription("");
       setAffiliation("");
       setWebsite("");
-      setRegisterAs("red");
       setTeamType("actual");
       setIsActive(true);
       setCreatedForIds([]);
@@ -284,7 +284,6 @@ export function TeamFormModal({
         setDescription(team.description || "");
         setAffiliation(team.affiliation || "");
         setWebsite(team.website || "");
-        setRegisterAs(team.register_as || "red");
         setTeamType(team.team_type || "actual");
         setIsActive(team.is_active !== false);
         const ids = new Set<string>();
@@ -329,7 +328,6 @@ export function TeamFormModal({
             description: description.trim() || undefined,
             affiliation: affiliation.trim() || undefined,
             website: website.trim() || undefined,
-            register_as: registerAs || undefined,
             team_type: teamType || undefined,
             is_active: isActive,
             ...createdForPayload,
@@ -343,7 +341,6 @@ export function TeamFormModal({
             name: name.trim(),
             description: description.trim() || undefined,
             affiliation: affiliation.trim() || undefined,
-            register_as: registerAs || undefined,
             team_type: teamType || undefined,
             ...createdForPayload,
           },
@@ -453,15 +450,6 @@ export function TeamFormModal({
                 </div>
               ) : null}
               <FormSelect
-                label="Register as"
-                value={registerAs}
-                onChange={setRegisterAs}
-              >
-                <option value="red">red</option>
-                <option value="blue">blue</option>
-                <option value="mix">mix</option>
-              </FormSelect>
-              <FormSelect
                 label="Team type"
                 value={teamType}
                 onChange={setTeamType}
@@ -570,6 +558,10 @@ export function EventTeamsView({
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [progressTeam, setProgressTeam] = useState<{
+    id: string;
+    name?: string;
+  } | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [shownCount, setShownCount] = useState(0);
@@ -1006,6 +998,12 @@ export function EventTeamsView({
     Boolean(refererFilter);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading teams…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow="Event workspace"
@@ -1388,6 +1386,13 @@ export function EventTeamsView({
                 label={`Actions for ${row.name || row.team_code || "team"}`}
                 items={[
                   {
+                    id: "progress",
+                    label: "Progress",
+                    disabled: !row.isAdded || !activeId,
+                    onClick: () =>
+                      setProgressTeam({ id: row.id, name: row.name }),
+                  },
+                  {
                     id: "edit",
                     label: "Edit",
                     disabled: busyId === row.id,
@@ -1439,6 +1444,15 @@ export function EventTeamsView({
           },
         ]}
       />
+
+      <TeamProgressModal
+        open={Boolean(progressTeam && activeId)}
+        hackathonId={activeId}
+        teamId={progressTeam?.id ?? null}
+        teamName={progressTeam?.name}
+        onClose={() => setProgressTeam(null)}
+      />
     </div>
+    </PageGate>
   );
 }

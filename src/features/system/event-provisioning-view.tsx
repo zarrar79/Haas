@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StickyToolbar } from "@/components/ui/sticky-toolbar";
 import { TextField } from "@/components/ui/text-field";
 import { usePlatformDialog } from "@/components/ui/platform-dialog-provider";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   UserSearchCombobox,
 } from "@/components/ui/user-assign-dropdown";
@@ -427,18 +428,20 @@ export function EventProvisioningView() {
             />
             <label className="flex flex-col gap-1.5 text-sm text-[var(--text-muted)]">
               <span className="font-medium text-[var(--text)]">Hackathon</span>
-              <select
-                className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[var(--text)]"
+              <SearchableSelect
+                options={[
+                  { value: "", label: "Select event…" },
+                  ...allHackathons.map((h) => ({
+                    value: h.id,
+                    label: h.display_name || h.name || h.id,
+                  })),
+                ]}
                 value={quickHackathonId}
-                onChange={(e) => setQuickHackathonId(e.target.value)}
-              >
-                <option value="">Select event…</option>
-                {allHackathons.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.display_name || h.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setQuickHackathonId}
+                placeholder="Select event…"
+                searchPlaceholder="Search events…"
+                minWidthClass="w-full"
+              />
             </label>
             <div className="flex items-end">
               <Button

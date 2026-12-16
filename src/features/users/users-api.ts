@@ -1,6 +1,8 @@
 import { formatPersonName } from "@/lib/display-name";
 import { haasGet, haasList, haasSend, toFormData } from "@/lib/haas-api";
 
+export type TeamMembershipStatus = "pending" | "approved" | "rejected";
+
 export type EventUserTeam = {
   membership_id?: string;
   id: string;
@@ -8,10 +10,41 @@ export type EventUserTeam = {
   team_code?: string;
   is_captain?: boolean;
   is_approved?: boolean;
+  is_rejected?: boolean;
+  membership_status?: TeamMembershipStatus;
   is_default?: boolean;
   joined_at?: string;
   approved_at?: string | null;
 };
+
+/** Resolve membership status from API fields (status preferred, then flags). */
+export function teamMembershipStatus(
+  team: Pick<EventUserTeam, "membership_status" | "is_approved" | "is_rejected">,
+): TeamMembershipStatus {
+  if (
+    team.membership_status === "pending" ||
+    team.membership_status === "approved" ||
+    team.membership_status === "rejected"
+  ) {
+    return team.membership_status;
+  }
+  if (team.is_rejected) return "rejected";
+  if (team.is_approved) return "approved";
+  return "pending";
+}
+
+/** Approved or pending = already tied to a team for this event. */
+export function isActiveEventTeamMembership(team: EventUserTeam): boolean {
+  const status = teamMembershipStatus(team);
+  return status === "approved" || status === "pending";
+}
+
+/** One active/pending event team at a time — block assign when already tied. */
+export function canAssignUserToEventTeam(
+  user: Pick<EventUser, "teams">,
+): boolean {
+  return !(user.teams ?? []).some(isActiveEventTeamMembership);
+}
 
 export type EventUser = {
   id: string;

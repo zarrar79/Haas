@@ -6,7 +6,9 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FormCheckbox, FormTextarea } from "@/components/ui/form-fields";
 import { ImageUploadField } from "@/components/ui/image-upload-field";
+import { Loader } from "@/components/ui/loader";
 import { ModalShell } from "@/components/ui/modal-shell";
+import { FormSkeleton } from "@/components/ui/skeleton";
 import { TextField } from "@/components/ui/text-field";
 import {
   createOrganization,
@@ -131,7 +133,12 @@ export function OrganizationFormModal({
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
         {loading ? (
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <div className="space-y-4">
+            <div className="flex justify-center py-2">
+              <Loader size="sm" label="Loading organization…" />
+            </div>
+            <FormSkeleton fields={4} />
+          </div>
         ) : (
           <>
             <ImageUploadField

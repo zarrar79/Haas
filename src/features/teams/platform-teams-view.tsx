@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -738,6 +739,12 @@ export function PlatformTeamsView() {
     Boolean(refererFilter);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading teams…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow="Platform"
@@ -1253,5 +1260,6 @@ export function PlatformTeamsView() {
         ]}
       />
     </div>
+    </PageGate>
   );
 }

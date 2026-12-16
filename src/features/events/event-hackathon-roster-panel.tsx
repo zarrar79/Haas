@@ -239,8 +239,8 @@ export function EventHackathonRosterPanel({ hackathonId }: Props) {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           variant={section === "teams" ? "primary" : "secondary"}

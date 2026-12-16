@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import {
   BulkActionBar,
@@ -258,6 +259,12 @@ export function EventMachinesView({
   }
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading machines…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow={eyebrow}
@@ -564,5 +571,6 @@ export function EventMachinesView({
         onSaved={() => void load()}
       />
     </div>
+    </PageGate>
   );
 }

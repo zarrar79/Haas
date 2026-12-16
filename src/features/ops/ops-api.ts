@@ -16,7 +16,10 @@ export type ScoreRow = {
   first_blood_score?: number;
   bonus_score?: number;
   negative_score?: number;
+  xp_awarded?: number;
   answer_submitted?: string | null;
+  /** Canonical flag/answer for the question (team-scoped when dynamic). */
+  correct_answer?: string | null;
   answer_validity?: boolean | null;
   is_flag?: boolean;
   is_soft_deleted?: boolean;
@@ -32,6 +35,7 @@ export type ScoreWriteInput = {
   first_blood_score?: number;
   bonus_score?: number;
   negative_score?: number;
+  xp_awarded?: number;
   answer_submitted?: string;
   answer_validity?: boolean;
   is_flag?: boolean;

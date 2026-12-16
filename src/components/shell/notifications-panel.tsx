@@ -6,6 +6,7 @@ import { BiBell, BiPencil, BiTrash } from "react-icons/bi";
 
 import { Button } from "@/components/ui/button";
 import { usePlatformDialog } from "@/components/ui/platform-dialog-provider";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
 import { useEffectiveHackathonId } from "@/features/events/use-effective-hackathon-id";
@@ -235,18 +236,20 @@ export function NotificationsPanel({
           <div className="border-b border-[var(--border)] px-4 py-3">
             <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
               <span className="font-semibold text-[var(--text)]">Event</span>
-              <select
-                className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-sm text-[var(--text)]"
+              <SearchableSelect
+                options={[
+                  { value: "", label: "Select event…" },
+                  ...hackathons.map((h) => ({
+                    value: h.id,
+                    label: h.label,
+                  })),
+                ]}
                 value={hackathonId}
-                onChange={(e) => onHackathonChange(e.target.value)}
-              >
-                <option value="">Select event…</option>
-                {hackathons.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.label}
-                  </option>
-                ))}
-              </select>
+                onChange={onHackathonChange}
+                placeholder="Select event…"
+                searchPlaceholder="Search events…"
+                minWidthClass="w-full"
+              />
             </label>
           </div>
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import {
   BulkActionBar,
@@ -296,6 +297,12 @@ export function EventQuestionAnswersView({
       : scopeHackathonId();
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading Q&A…"
+    >
     <div className="w-full">
       <PageHeader
         eyebrow={eyebrow}
@@ -553,5 +560,6 @@ export function EventQuestionAnswersView({
       />
       </div>
     </div>
+    </PageGate>
   );
 }

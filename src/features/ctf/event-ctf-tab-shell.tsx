@@ -61,6 +61,7 @@ export function EventCtfTabShell({ hackathonId, tab }: Props) {
           hackathonId={hackathonId}
           eyebrow="CTF"
           title="CTF challenges"
+          kindScope="ctf"
         />
       </>
     );

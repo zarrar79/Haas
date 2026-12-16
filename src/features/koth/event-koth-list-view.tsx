@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { BiPlus, BiCrown } from "react-icons/bi";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -213,6 +214,12 @@ export function EventKothListView({ hackathonId }: Props) {
   };
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading KOTH…"
+    >
     <div className="space-y-6">
       <PageHeader
         eyebrow="King of the Hill"
@@ -389,5 +396,6 @@ export function EventKothListView({ hackathonId }: Props) {
         onSave={onSaveSchedule}
       />
     </div>
+    </PageGate>
   );
 }

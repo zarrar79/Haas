@@ -8,6 +8,8 @@ type Props = {
   selectedUsers?: SystemUser[];
   onChange: (ids: string[], users: SystemUser[]) => void;
   disabled?: boolean;
+  /** Pass empty string when the parent already renders a section heading. */
+  label?: string;
 };
 
 export function HackathonUserAssignmentSection({
@@ -15,6 +17,7 @@ export function HackathonUserAssignmentSection({
   selectedUsers,
   onChange,
   disabled = false,
+  label = "Event administrators",
 }: Props) {
   return (
     <UserSearchAddPicker
@@ -22,7 +25,7 @@ export function HackathonUserAssignmentSection({
       selectedUsers={selectedUsers}
       onChange={onChange}
       disabled={disabled}
-      label="Event administrators"
+      label={label}
     />
   );
 }

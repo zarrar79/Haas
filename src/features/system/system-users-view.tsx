@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -148,6 +149,12 @@ export function SystemUsersView() {
   }, [allRows, organizationFilter, staffFilter, debouncedSearch, focusId]);
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading users…"
+    >
     <div className="space-y-3">
       <StickyToolbar
         footer={
@@ -262,12 +269,6 @@ export function SystemUsersView() {
             key: "organization",
             header: "Organization",
             render: (row) => row.organization_name || "—",
-          },
-          {
-            key: "referer",
-            header: "Referer",
-            render: (row) =>
-              row.referer_detail?.name || row.referer_detail?.slug || "—",
           },
           {
             key: "blocked",
@@ -386,5 +387,6 @@ export function SystemUsersView() {
         </div>
       </ModalShell>
     </div>
+    </PageGate>
   );
 }

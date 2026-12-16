@@ -15,7 +15,9 @@ import {
   ListPageStats,
   ListPageStatsDot,
 } from "@/components/ui/list-page-stats";
+import { PageLoader } from "@/components/ui/loader";
 import { PageHeader } from "@/components/ui/page-header";
+import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import {
   FilterSelect,
   FilterTextField,
@@ -42,20 +44,21 @@ import {
   eventInstances,
   hasLiveInstance,
 } from "@/features/attack-defence/ad-detail-panels";
-import { AdEventRosterView } from "@/features/attack-defence/ad-event-roster-view";
+import { AdEventRulesFields } from "@/features/attack-defence/ad-event-rules-fields";
+import { AdScoreAdjustmentsView } from "@/features/attack-defence/ad-score-adjustments-view";
 import { type AdEventSectionId } from "@/features/attack-defence/ad-nav";
 import {
   adEventLifecycle,
+  cleanAdFlagPrefix,
   createAdPause,
   createAdNamespace,
   createAdPlaying,
+  createAdPlayingTeam,
   createAdService,
   createAdServiceCategory,
-  activateAdMachine,
-  deactivateAdMachine,
   deleteAdNamespace,
   deleteAdPause,
-  deleteAdPlaying,
+  deleteAdPlayingTeam,
   deleteAdService,
   deleteAdServiceCategory,
   getAdEvent,
@@ -73,15 +76,18 @@ import {
   listAdServices,
   listAdUptimeFinals,
   getAdMachine,
+  spawnAdChallenge,
   spawnAdMachine,
+  activateAdMachine,
+  deactivateAdMachine,
   stopAdChallenge,
   stopAdMachine,
   updateAdChallenge,
   updateAdEvent,
   updateAdNamespace,
-  updateAdPlaying,
   type AdChallenge,
   type AdEvent,
+  type AdEventRules,
   type AdFlag,
   type AdFlagSubmission,
   type AdMachine,
@@ -165,6 +171,17 @@ type Props = {
   initialSection?: AdEventSectionId;
 };
 
+/** What flags planted with the prefix being edited will look like. */
+function adFlagPreview(input: string, event: AdEvent | null): string {
+  const own = cleanAdFlagPrefix(input);
+  if (own) return `${own}{a1b2c3…}`;
+  // Blank: the saved event shows its inherited prefix only while it inherits.
+  if (event && !(event.flag_prefix ?? "").trim() && event.effective_flag_prefix) {
+    return `${event.effective_flag_prefix}{a1b2c3…}`;
+  }
+  return "Event flag format {a1b2c3…}";
+}
+
 export function AdEventDetailView({
   eventId,
   hackathonId,
@@ -194,8 +211,6 @@ export function AdEventDetailView({
   const [flagsLoading, setFlagsLoading] = useState(false);
   const [playings, setPlayings] = useState<AdPlaying[]>([]);
   const [playingTeams, setPlayingTeams] = useState<AdPlayingTeam[]>([]);
-  /** Playing used for attach-team / roster focus on the Playings tab. */
-  const [selectedPlayingId, setSelectedPlayingId] = useState("");
   const [platformTeams, setPlatformTeams] = useState<EventTeam[]>([]);
   const [submissions, setSubmissions] = useState<AdFlagSubmission[]>([]);
   const [uptime, setUptime] = useState<AdUptimeFinal[]>([]);
@@ -209,8 +224,8 @@ export function AdEventDetailView({
   const [namespaceOptions, setNamespaceOptions] = useState<string[]>([]);
   const [totalRounds, setTotalRounds] = useState(10);
   const [roundDurationSec, setRoundDurationSec] = useState(720);
-  const [uptimeInterval, setUptimeInterval] = useState(5);
-  const [directInterval, setDirectInterval] = useState(30);
+  const [rules, setRules] = useState<AdEventRules | null>(null);
+  const [flagPrefix, setFlagPrefix] = useState("");
   const [startDatetime, setStartDatetime] = useState("");
   const [status, setStatus] = useState("draft");
 
@@ -233,6 +248,21 @@ export function AdEventDetailView({
   } | null>(null);
   /** Challenge a new instance is being deployed for (deploy dialog). */
   const [deployChallenge, setDeployChallenge] = useState<AdChallenge | null>(null);
+  /** Challenge waiting for a playing-team assignment (assign dialog). */
+  const [assignChallenge, setAssignChallenge] = useState<AdChallenge | null>(
+    null,
+  );
+  const [assignTeamIds, setAssignTeamIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  /** Challenge id whose team ↔ IP map is open (looked up live from `challenges`). */
+  const [ipOverviewChallengeId, setIpOverviewChallengeId] = useState<
+    string | null
+  >(null);
+  const [ipOverviewSearch, setIpOverviewSearch] = useState("");
+  const ipOverviewChallenge = ipOverviewChallengeId
+    ? challenges.find((c) => c.id === ipOverviewChallengeId) || null
+    : null;
 
   const setFilter = useCallback(
     <K extends keyof TabFilters>(key: K, value: TabFilters[K]) => {
@@ -305,8 +335,8 @@ export function AdEventDetailView({
       setGlobalNamespace(ev.global_namespace || "");
       setTotalRounds(ev.total_rounds);
       setRoundDurationSec(ev.round_duration_sec);
-      setUptimeInterval(ev.uptime_check_interval_sec ?? 5);
-      setDirectInterval(ev.direct_check_interval_sec ?? 30);
+      setRules(ev.rules ?? null);
+      setFlagPrefix(ev.flag_prefix ?? "");
       await refreshNamespaceOptions();
       await loadRoster();
       setStartDatetime(toDatetimeLocal(ev.start_datetime));
@@ -327,17 +357,17 @@ export function AdEventDetailView({
     setError(null);
     try {
       if (tab === "challenges") {
-        const [chs, cats] = await Promise.all([
+        const [chs, cats, ms] = await Promise.all([
           listAdChallenges(),
           listAdServiceCategories(),
+          // Needed for per-instance credentials on the challenges table.
+          listAdMachines({ event: eventId, is_active: "all" }),
         ]);
         setChallenges(chs);
         setCategories(cats);
-      } else if (tab === "categories") {
-        setCategories(await listAdServiceCategories());
-      } else if (tab === "namespaces") {
-        setNamespaces(await listAdNamespaces());
-        await refreshNamespaceOptions();
+        setMachines(ms);
+        // Playing ↔ team ↔ challenge assignments for the Team column.
+        await loadRoster();
       } else if (tab === "machines") {
         const [ms, chs] = await Promise.all([
           // This event's instances; include inactive so Deactivate history
@@ -347,6 +377,11 @@ export function AdEventDetailView({
         ]);
         setMachines(ms);
         setChallenges(chs);
+      } else if (tab === "categories") {
+        setCategories(await listAdServiceCategories());
+      } else if (tab === "namespaces") {
+        setNamespaces(await listAdNamespaces());
+        await refreshNamespaceOptions();
       } else if (tab === "services") {
         const [svcs, chs, cats] = await Promise.all([
           listAdServices(),
@@ -377,11 +412,9 @@ export function AdEventDetailView({
           })),
         );
         setPlayingTeams(teamLists.flat());
-      } else if (tab === "playings") {
-        await loadRoster();
       } else if (tab === "submissions") {
         const [subs, ps] = await Promise.all([
-          listAdFlagSubmissions(),
+          listAdFlagSubmissions({ event: eventId }),
           listAdPlayings({ event: eventId }),
         ]);
         setSubmissions(subs);
@@ -521,6 +554,11 @@ export function AdEventDetailView({
     return map;
   }, [services]);
 
+  const machineStatusOptions = useMemo(
+    () => uniqueSorted(machines.map((m) => m.status)),
+    [machines],
+  );
+
   const challengeOptions = useMemo(
     () =>
       [...challenges]
@@ -535,11 +573,6 @@ export function AdEventDetailView({
         .map((c) => ({ id: c.id, name: c.name }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [categories],
-  );
-
-  const machineStatusOptions = useMemo(
-    () => uniqueSorted(machines.map((m) => m.status)),
-    [machines],
   );
 
   const pauseStatusOptions = useMemo(
@@ -620,11 +653,7 @@ export function AdEventDetailView({
     return namespaces.filter((n) => {
       if (filters.active === "yes" && n.is_active === false) return false;
       if (filters.active === "no" && n.is_active !== false) return false;
-      if (filters.status && (n.status || "") !== filters.status) return false;
-      return matchesQuery(
-        `${n.name} ${n.ip_pool || ""} ${n.status || ""}`,
-        filters.q,
-      );
+      return matchesQuery(`${n.name} ${n.ip_pool || ""}`, filters.q);
     });
   }, [namespaces, filters]);
 
@@ -676,56 +705,6 @@ export function AdEventDetailView({
   // Flags are filtered/paginated on the server (see listAdFlagsPage effect).
   const filteredFlags = flags;
 
-  const playingStatsById = useMemo(() => {
-    const map = new Map<
-      string,
-      { teams: number; activeTeams: number; withIp: number }
-    >();
-    for (const p of playings) {
-      map.set(p.id, { teams: 0, activeTeams: 0, withIp: 0 });
-    }
-    for (const pt of playingTeams) {
-      const row = map.get(pt.ad_playing) || {
-        teams: 0,
-        activeTeams: 0,
-        withIp: 0,
-      };
-      row.teams += 1;
-      if (pt.is_active !== false) row.activeTeams += 1;
-      if (pt.machine_ip) row.withIp += 1;
-      map.set(pt.ad_playing, row);
-    }
-    return map;
-  }, [playings, playingTeams]);
-
-  const sortedPlayings = useMemo(() => {
-    return playings
-      .slice()
-      .sort((a, b) => {
-        const ta = a.created_at ? Date.parse(a.created_at) : 0;
-        const tb = b.created_at ? Date.parse(b.created_at) : 0;
-        return tb - ta;
-      });
-  }, [playings]);
-
-  useEffect(() => {
-    if (!sortedPlayings.length) {
-      setSelectedPlayingId("");
-      return;
-    }
-    setSelectedPlayingId((prev) => {
-      if (prev && sortedPlayings.some((p) => p.id === prev)) return prev;
-      // Prefer an active playing that already has teams (avoids empty newest).
-      const withTeams = sortedPlayings.find((p) => {
-        if (p.is_active === false) return false;
-        return (playingStatsById.get(p.id)?.activeTeams || 0) > 0;
-      });
-      if (withTeams) return withTeams.id;
-      const active = sortedPlayings.find((p) => p.is_active !== false);
-      return (active || sortedPlayings[0]).id;
-    });
-  }, [sortedPlayings, playingStatsById]);
-
   const filteredSubmissions = useMemo(() => {
     return submissions.filter((s) => {
       if (filters.valid === "yes" && !s.is_valid) return false;
@@ -738,15 +717,17 @@ export function AdEventDetailView({
           return false;
       }
       const atk =
+        s.attacker_team_name ||
         teamNameById.get(s.attacker_team) ||
-        s.attacker_team?.slice(0, 8) ||
         "";
       const def =
+        s.defender_team_name ||
         teamNameById.get(s.defender_team) ||
-        s.defender_team?.slice(0, 8) ||
         "";
+      const submitted = s.submitted_flag || s.flag || "";
+      const correct = s.correct_flag || "";
       return matchesQuery(
-        `${atk} ${def} ${s.attacker_team || ""} ${s.defender_team || ""} ${s.attack_score ?? ""}`,
+        `${atk} ${def} ${submitted} ${correct} ${s.service_slot || ""} ${s.service_name || ""} ${s.attack_score ?? ""}`,
         filters.q,
       );
     });
@@ -823,8 +804,8 @@ export function AdEventDetailView({
         global_namespace: globalNamespace.trim() || undefined,
         total_rounds: totalRounds,
         round_duration_sec: roundDurationSec,
-        uptime_check_interval_sec: uptimeInterval,
-        direct_check_interval_sec: directInterval,
+        rules: rules ?? undefined,
+        flag_prefix: flagPrefix.trim(),
         start_datetime: fromDatetimeLocal(startDatetime),
         status,
       });
@@ -863,6 +844,47 @@ export function AdEventDetailView({
     }
   };
 
+  /** Assign one or more event teams to a challenge via the AdPlaying matchup. */
+  const assignTeamsToChallenge = async (
+    teamIds: string[],
+    challengeId: string,
+  ): Promise<boolean> => {
+    if (!canWrite || !challengeId || teamIds.length === 0) return false;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      let playing = playings[0];
+      if (!playing) {
+        playing = await createAdPlaying({
+          event: eventId,
+          is_open: true,
+          is_active: true,
+        });
+      }
+      for (const teamId of teamIds) {
+        await createAdPlayingTeam({
+          ad_playing: playing.id,
+          team: teamId,
+          challenge: challengeId,
+        });
+      }
+      setMessage(
+        teamIds.length === 1
+          ? "Team assigned to challenge."
+          : `${teamIds.length} teams assigned to challenge.`,
+      );
+      await loadRoster();
+      return true;
+    } catch (err) {
+      if (redirectIfUnauthorized(err, router)) return false;
+      setError(err instanceof Error ? err.message : "Failed to assign team");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const confirmAndDelete = async (opts: {
     title: string;
     message: string;
@@ -892,44 +914,6 @@ export function AdEventDetailView({
     } catch (err) {
       if (redirectIfUnauthorized(err, router)) return;
       setError(err instanceof Error ? err.message : "Delete failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  /** Activate one playing and deactivate siblings so reopen/scorer pick this one. */
-  const makePlayingPrimary = async (playingId: string) => {
-    if (!canWrite) return;
-    const target = playings.find((p) => p.id === playingId);
-    if (!target) return;
-    const siblings = playings.filter(
-      (p) => p.id !== playingId && p.is_active !== false,
-    );
-    const ok = await confirm({
-      title: "Make this playing primary?",
-      message:
-        siblings.length > 0
-          ? `Activate ${playingId.slice(0, 8)}… and deactivate ${siblings.length} other active playing(s). Reopen / scorer sync use the newest active playing; keeping only one active avoids empty playings stealing the session.`
-          : `Activate playing ${playingId.slice(0, 8)}… as the active instance for this event.`,
-      confirmLabel: "Make primary",
-    });
-    if (!ok) return;
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      for (const other of siblings) {
-        await updateAdPlaying(other.id, { is_active: false });
-      }
-      await updateAdPlaying(playingId, { is_active: true, is_open: true });
-      setSelectedPlayingId(playingId);
-      setMessage(`Playing ${playingId.slice(0, 8)}… is now the primary active playing.`);
-      await loadTab();
-    } catch (err) {
-      if (redirectIfUnauthorized(err, router)) return;
-      setError(
-        err instanceof Error ? err.message : "Failed to update playing",
-      );
     } finally {
       setBusy(false);
     }
@@ -985,7 +969,7 @@ export function AdEventDetailView({
   };
 
   if (isLoading && !event) {
-    return <p className="text-sm text-[var(--text-muted)]">Loading…</p>;
+    return <PageLoader label="Loading Attack & Defense…" variant="dashboard" />;
   }
 
   return (
@@ -1008,7 +992,7 @@ export function AdEventDetailView({
       ) : null}
 
       {tab === "overview" ? (
-        <div className="grid max-w-3xl gap-3">
+        <div className="grid w-full gap-4">
           {canWrite ? (
             <div className="flex flex-wrap gap-2">
               <Button
@@ -1050,102 +1034,145 @@ export function AdEventDetailView({
               ) : null}
             </div>
           ) : null}
-          <TextField
-            label="Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={!canWrite}
-          />
-          <TextField
-            label="Description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            disabled={!canWrite}
-          />
-          <NamespacePicker
-            label="Global namespace"
-            value={globalNamespace}
-            options={namespaceOptions}
-            disabled={!canWrite}
-            allowCreate
-            onChange={setGlobalNamespace}
-            onCreated={(name) => {
-              setNamespaceOptions((prev) =>
-                Array.from(new Set([...prev, name])).sort((a, b) =>
-                  a.localeCompare(b),
-                ),
-              );
-              setGlobalNamespace(name);
-            }}
-          />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TextField
-              label="Total rounds"
-              type="number"
-              value={String(totalRounds)}
-              onChange={(e) => setTotalRounds(Number(e.target.value) || 0)}
-              disabled={!canWrite}
-            />
-            <TextField
-              label="Round duration (sec)"
-              type="number"
-              value={String(roundDurationSec)}
-              onChange={(e) =>
-                setRoundDurationSec(Number(e.target.value) || 0)
-              }
-              disabled={!canWrite}
-            />
-            <TextField
-              label="Uptime check interval (sec)"
-              type="number"
-              value={String(uptimeInterval)}
-              onChange={(e) => setUptimeInterval(Number(e.target.value) || 0)}
-              disabled={!canWrite}
-            />
-            <TextField
-              label="Direct check interval (sec)"
-              type="number"
-              min={30}
-              value={String(directInterval)}
-              onChange={(e) => setDirectInterval(Number(e.target.value) || 0)}
-              disabled={!canWrite}
-            />
-            <FormSelect
-              label="Status"
-              value={status}
-              onChange={setStatus}
-              disabled={
-                !canWrite ||
-                status === "running" ||
-                status === "paused" ||
-                status === "ended"
-              }
-            >
-              <option value="draft">Draft</option>
-              <option value="scheduled">Scheduled</option>
-              <option value="running">Running</option>
-              <option value="paused">Paused</option>
-              <option value="ended">Ended</option>
-            </FormSelect>
+
+          <div className="grid w-full gap-4 lg:grid-cols-2 lg:items-start">
+            <section className="grid gap-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                Event
+              </p>
+              <TextField
+                label="Name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={!canWrite}
+              />
+              <TextField
+                label="Description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={!canWrite}
+              />
+              <NamespacePicker
+                label="Global namespace"
+                value={globalNamespace}
+                options={namespaceOptions}
+                disabled={!canWrite}
+                allowCreate
+                onChange={setGlobalNamespace}
+                onCreated={(name) => {
+                  setNamespaceOptions((prev) =>
+                    Array.from(new Set([...prev, name])).sort((a, b) =>
+                      a.localeCompare(b),
+                    ),
+                  );
+                  setGlobalNamespace(name);
+                }}
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <TextField
+                  label="Total rounds"
+                  type="number"
+                  value={String(totalRounds)}
+                  onChange={(e) => setTotalRounds(Number(e.target.value) || 0)}
+                  disabled={!canWrite}
+                />
+                <TextField
+                  label="Round duration (sec)"
+                  type="number"
+                  value={String(roundDurationSec)}
+                  onChange={(e) =>
+                    setRoundDurationSec(Number(e.target.value) || 0)
+                  }
+                  disabled={!canWrite}
+                />
+                <FormSelect
+                  label="Status"
+                  value={status}
+                  onChange={setStatus}
+                  disabled={
+                    !canWrite ||
+                    status === "running" ||
+                    status === "paused" ||
+                    status === "ended"
+                  }
+                >
+                  <option value="draft">Draft</option>
+                  <option value="scheduled">Scheduled</option>
+                  <option value="running">Running</option>
+                  <option value="paused">Paused</option>
+                  <option value="ended">Ended</option>
+                </FormSelect>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <TextField
+                  label="Flag prefix"
+                  name="flag_prefix"
+                  value={flagPrefix}
+                  onChange={(e) => setFlagPrefix(e.target.value)}
+                  placeholder="Inherit event flag format"
+                  maxLength={64}
+                  disabled={!canWrite}
+                />
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-3">
+                  <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Flag preview
+                  </p>
+                  <p className="mt-2 break-all font-mono text-sm text-[var(--text)]">
+                    {adFlagPreview(flagPrefix, event)}
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <TextField
+                  label="Start time"
+                  type="datetime-local"
+                  value={startDatetime}
+                  onChange={(e) => setStartDatetime(e.target.value)}
+                  disabled={!canWrite || status === "ended"}
+                />
+                <TextField
+                  label="End time (readonly)"
+                  type="datetime-local"
+                  value={toDatetimeLocal(event?.end_datetime || previewEnd)}
+                  readOnly
+                  disabled
+                />
+              </div>
+            </section>
+
+            {rules ? (
+              <AdEventRulesFields
+                rules={rules}
+                onChange={(patch) => setRules({ ...rules, ...patch })}
+                disabled={!canWrite}
+                titles={["Probing"]}
+              />
+            ) : null}
           </div>
-          <TextField
-            label="Start time"
-            type="datetime-local"
-            value={startDatetime}
-            onChange={(e) => setStartDatetime(e.target.value)}
-            disabled={!canWrite || status === "ended"}
-          />
-          <TextField
-            label="End time (readonly)"
-            type="datetime-local"
-            value={toDatetimeLocal(event?.end_datetime || previewEnd)}
-            readOnly
-            disabled
-          />
+
+          {rules ? (
+            <div className="grid w-full gap-4 lg:grid-cols-2 lg:items-start">
+              <AdEventRulesFields
+                rules={rules}
+                onChange={(patch) => setRules({ ...rules, ...patch })}
+                disabled={!canWrite}
+                titles={["Scoring"]}
+              />
+              <AdEventRulesFields
+                rules={rules}
+                onChange={(patch) => setRules({ ...rules, ...patch })}
+                disabled={!canWrite}
+                titles={["Submissions & VM trust"]}
+              />
+            </div>
+          ) : null}
+
           {canWrite ? (
-            <Button disabled={busy} onClick={() => void saveOverview()}>
-              Save event
-            </Button>
+            <div>
+              <Button disabled={busy} onClick={() => void saveOverview()}>
+                Save event
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -1346,20 +1373,127 @@ export function AdEventDetailView({
               render: (r) => String(r.service_count ?? 0),
             },
             {
-              key: "instances",
-              header: "Instances (this event)",
+              key: "assigned_team",
+              header: "Team",
+              wrap: true,
+              render: (r) => {
+                const assigned = playingTeams.filter(
+                  (pt) => pt.challenge === r.id,
+                );
+                const enrolled = new Set(playingTeams.map((pt) => pt.team));
+                const freeTeams = platformTeams.filter(
+                  (t) => !enrolled.has(t.id),
+                );
+                const canManage =
+                  canWrite &&
+                  r.is_active !== false &&
+                  (assigned.length > 0 || freeTeams.length > 0);
+
+                const openManage = () => {
+                  if (!canManage || busy) return;
+                  setAssignTeamIds(new Set());
+                  setAssignChallenge(r);
+                };
+
+                if (!assigned.length && !canManage) {
+                  return (
+                    <span className="text-xs text-[var(--text-muted)]">—</span>
+                  );
+                }
+
+                if (!canManage) {
+                  return (
+                    <div className="flex flex-wrap gap-1">
+                      {assigned.map((pt) => (
+                        <Badge key={pt.id}>
+                          {pt.team_name || pt.team.slice(0, 8)}
+                        </Badge>
+                      ))}
+                    </div>
+                  );
+                }
+
+                return (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={openManage}
+                    className="flex max-w-[16rem] cursor-pointer flex-col items-start gap-1.5 px-0 py-0 text-left"
+                    title="Manage team assignments"
+                  >
+                    {assigned.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {assigned.map((pt) => (
+                          <Badge key={pt.id}>
+                            {pt.team_name || pt.team.slice(0, 8)}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-[var(--text-muted)]">
+                        No teams assigned
+                      </span>
+                    )}
+                    <span className="text-[11px] font-medium text-[var(--accent)]">
+                      {assigned.length > 0 ? "Manage teams" : "Assign team"}
+                    </span>
+                  </button>
+                );
+              },
+            },
+            {
+              key: "instance_ip",
+              header: "IP",
+              wrap: true,
               render: (r) => {
                 const instances = eventInstances(r, eventId);
-                if (!instances.length) return "—";
+                const assigned = playingTeams.filter(
+                  (pt) => pt.challenge === r.id,
+                );
+                if (!instances.length && !assigned.length) {
+                  return (
+                    <span className="text-xs text-[var(--text-muted)]">—</span>
+                  );
+                }
+
+                const previewIps = instances
+                  .map((m) => m.ip_address)
+                  .filter((ip): ip is string => Boolean(ip && ip.trim()));
+                const openOverview = () => {
+                  setIpOverviewSearch("");
+                  setIpOverviewChallengeId(r.id);
+                };
+
                 return (
-                  <div className="space-y-0.5 text-xs">
-                    {instances.map((m) => (
-                      <div key={m.id}>
-                        {m.team_name || "team-less"} · {m.status || "—"}
-                        {m.ip_address ? ` · ${m.ip_address}` : ""}
+                  <button
+                    type="button"
+                    onClick={openOverview}
+                    className="flex max-w-[14rem] cursor-pointer flex-col items-start gap-1 px-0 py-0 text-left"
+                    title="View team ↔ IP map"
+                  >
+                    {previewIps.length > 0 ? (
+                      <div className="space-y-0.5 font-mono text-xs text-[var(--text)]">
+                        {previewIps.slice(0, 2).map((ip) => (
+                          <div key={ip} className="truncate">
+                            {ip}
+                          </div>
+                        ))}
+                        {previewIps.length > 2 ? (
+                          <div className="font-sans text-[11px] text-[var(--text-muted)]">
+                            +{previewIps.length - 2} more
+                          </div>
+                        ) : null}
                       </div>
-                    ))}
-                  </div>
+                    ) : (
+                      <span className="text-xs text-[var(--text-muted)]">
+                        {assigned.length} team
+                        {assigned.length === 1 ? "" : "s"} · no IP yet
+                      </span>
+                    )}
+                    <span className="text-[11px] font-medium text-[var(--accent)]">
+                      View map
+                    </span>
+                  </button>
                 );
               },
             },
@@ -1402,129 +1536,404 @@ export function AdEventDetailView({
                 const deployed = hasLiveInstance(eventInstances(r, eventId));
                 const inactive = r.is_active === false;
                 return (
-                <div className="flex justify-end gap-2">
-                  {canWrite ? (
-                    <Button
-                      size="sm"
-                      disabled={
-                        busy ||
-                        inactive ||
-                        !(r.yaml_manifest || "").trim()
-                      }
-                      title={
-                        inactive
-                          ? "Activate the challenge before deploying"
-                          : (r.yaml_manifest || "").trim()
-                            ? "Deploy a new instance of this challenge"
-                            : "Upload challenge YAML first"
-                      }
-                      onClick={() => {
-                        setError(null);
-                        setMessage(null);
-                        setDeployChallenge(r);
-                      }}
-                    >
-                      Deploy
-                    </Button>
-                  ) : null}
-                  {canWrite && deployed ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={busy}
-                      title="Stop every instance of this challenge in this event"
-                      onClick={() =>
-                        void (async () => {
-                          const ok = await confirm({
-                            title: "Stop all instances?",
-                            message: `Stops every deployed instance of “${r.name}” in this event. Instances in other events are not touched.`,
-                            confirmLabel: "Stop all",
-                            destructive: true,
-                          });
-                          if (!ok) return;
-                          setBusy(true);
+                  <div className="flex justify-end gap-2">
+                    {canWrite ? (
+                      <Button
+                        size="sm"
+                        disabled={
+                          busy ||
+                          inactive ||
+                          !(r.yaml_manifest || "").trim()
+                        }
+                        title={
+                          inactive
+                            ? "Activate the challenge before deploying"
+                            : (r.yaml_manifest || "").trim()
+                              ? "Deploy a new instance of this challenge"
+                              : "Upload challenge YAML first"
+                        }
+                        onClick={() => {
                           setError(null);
                           setMessage(null);
-                          setDeployProgress({
-                            challengeName: r.name,
-                            teamName: "All instances in this event",
-                            mode: "stop",
-                          });
-                          try {
-                            const result = await stopAdChallenge(r.id, eventId);
-                            const okN = result.stopped?.length ?? 0;
-                            const fail = result.errors?.length ?? 0;
-                            setMessage(
-                              `Stopped ${r.name}: ${okN} machine(s)` +
-                                (fail ? `, ${fail} failed` : ""),
-                            );
-                            await loadTab();
-                          } catch (err) {
-                            if (redirectIfUnauthorized(err, router)) return;
-                            setError(
-                              err instanceof Error ? err.message : "Stop failed",
-                            );
-                          } finally {
-                            setDeployProgress(null);
-                            setBusy(false);
-                          }
-                        })()
-                      }
-                    >
-                      Stop all
-                    </Button>
+                          setDeployChallenge(r);
+                        }}
+                      >
+                        Deploy
+                      </Button>
+                    ) : null}
+                    <RowActionsMenu
+                      label={`Actions for ${r.name}`}
+                      items={[
+                        {
+                          id: "view",
+                          label: "View",
+                          onClick: () =>
+                            setDetail({ kind: "challenge", row: r }),
+                        },
+                        {
+                          id: "stop-all",
+                          label: "Stop all",
+                          disabled: busy || !deployed,
+                          destructive: true,
+                          hidden: !canWrite || !deployed,
+                          onClick: () =>
+                            void (async () => {
+                              const ok = await confirm({
+                                title: "Stop all instances?",
+                                message: `Stops every deployed instance of “${r.name}” in this event. Instances in other events are not touched.`,
+                                confirmLabel: "Stop all",
+                                destructive: true,
+                              });
+                              if (!ok) return;
+                              setBusy(true);
+                              setError(null);
+                              setMessage(null);
+                              setDeployProgress({
+                                challengeName: r.name,
+                                teamName: "All instances in this event",
+                                mode: "stop",
+                              });
+                              try {
+                                const result = await stopAdChallenge(
+                                  r.id,
+                                  eventId,
+                                );
+                                const okN = result.stopped?.length ?? 0;
+                                const fail = result.errors?.length ?? 0;
+                                setMessage(
+                                  `Stopped ${r.name}: ${okN} machine(s)` +
+                                    (fail ? `, ${fail} failed` : ""),
+                                );
+                                await loadTab();
+                              } catch (err) {
+                                if (redirectIfUnauthorized(err, router)) return;
+                                setError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Stop failed",
+                                );
+                              } finally {
+                                setDeployProgress(null);
+                                setBusy(false);
+                              }
+                            })(),
+                        },
+                        {
+                          id: "toggle-active",
+                          label: inactive ? "Activate" : "Deactivate",
+                          disabled: busy,
+                          destructive: !inactive,
+                          hidden: !canWrite,
+                          onClick: () =>
+                            void (async () => {
+                              const nextActive = inactive;
+                              if (!nextActive) {
+                                const ok = await confirm({
+                                  title: "Deactivate challenge?",
+                                  message: `Marks “${r.name}” inactive. It stays in the event; matchups, services, and machines are kept. You can activate it again later.`,
+                                  confirmLabel: "Deactivate",
+                                  destructive: true,
+                                });
+                                if (!ok) return;
+                              }
+                              setBusy(true);
+                              setError(null);
+                              setMessage(null);
+                              try {
+                                await updateAdChallenge(r.id, {
+                                  is_active: nextActive,
+                                });
+                                setMessage(
+                                  nextActive
+                                    ? `“${r.name}” is now Active.`
+                                    : `“${r.name}” is now Inactive.`,
+                                );
+                                await loadTab();
+                              } catch (err) {
+                                if (redirectIfUnauthorized(err, router)) return;
+                                setError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Failed to update challenge status",
+                                );
+                              } finally {
+                                setBusy(false);
+                              }
+                            })(),
+                        },
+                      ]}
+                    />
+                  </div>
+                );
+              },
+            },
+          ]}
+        />
+      ) : null}
+
+      {tab === "machines" ? (
+        <ResourceTable
+          canWrite={canWrite}
+          busy={busy}
+          rows={filteredMachines}
+          empty="No machines yet. Upload YAML on a challenge and Deploy — the machine appears after success."
+          toolbar={
+            <AdTabFilterBar
+              total={machines.length}
+              shown={filteredMachines.length}
+              hasFilters={hasActiveFilters}
+              onClear={clearFilters}
+            >
+              <FilterTextField
+                label="Search"
+                value={filters.q}
+                onChange={(v) => setFilter("q", v)}
+                placeholder="VM, team, IP, challenge…"
+              />
+              <FilterSelect
+                label="Challenge"
+                value={filters.challenge}
+                onChange={(v) => setFilter("challenge", v)}
+              >
+                <option value="">All challenges</option>
+                {challengeOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </FilterSelect>
+              <FilterSelect
+                label="Status"
+                value={filters.status}
+                onChange={(v) => setFilter("status", v)}
+              >
+                <option value="">All statuses</option>
+                {machineStatusOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </FilterSelect>
+              <FilterSelect
+                label="Active"
+                value={filters.active || "all"}
+                onChange={(v) => setFilter("active", v === "all" ? "" : v)}
+              >
+                <option value="all">All</option>
+                <option value="yes">Active</option>
+                <option value="no">Inactive</option>
+              </FilterSelect>
+              <FilterSelect
+                label="Team"
+                value={filters.team}
+                onChange={(v) => setFilter("team", v)}
+              >
+                <option value="">All teams</option>
+                {uniqueSorted(machines.map((m) => m.team_name)).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </FilterSelect>
+            </AdTabFilterBar>
+          }
+          columns={[
+            {
+              key: "vm",
+              header: "VM",
+              render: (r) => r.vm_name || r.id.slice(0, 8),
+            },
+            {
+              key: "team",
+              header: "Assigned team",
+              render: (r) => r.team_name || "—",
+            },
+            {
+              key: "ch",
+              header: "Challenge",
+              render: (r) => r.challenge_name || r.challenge.slice(0, 8),
+            },
+            {
+              key: "ip",
+              header: "IP",
+              render: (r) => r.ip_address || "—",
+            },
+            {
+              key: "ns",
+              header: "Namespace",
+              render: (r) => r.namespace || r.k8s_namespace || "—",
+            },
+            {
+              key: "status",
+              header: "Status",
+              render: (r) => r.status || "—",
+            },
+            {
+              key: "active",
+              header: "Active",
+              render: (r) =>
+                r.is_active === false ? (
+                  <Badge tone="warning">Inactive</Badge>
+                ) : (
+                  <Badge tone="success">Active</Badge>
+                ),
+            },
+            {
+              key: "auth",
+              header: "Credentials",
+              render: (r) =>
+                [r.auth_token, r.organiser_password, r.maintainer_password].some(
+                  (v) => (v || "").trim(),
+                ) ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setDetail({ kind: "machine", row: r })}
+                  >
+                    View credentials
+                  </Button>
+                ) : (
+                  "—"
+                ),
+            },
+            {
+              key: "actions",
+              header: "",
+              sticky: "right",
+              render: (r) => {
+                const inactive = r.is_active === false;
+                const deployed =
+                  !inactive &&
+                  (r.status === "running" || r.status === "deploying");
+                return (
+                <div className="flex justify-end gap-2">
+                  {canWrite && !inactive ? (
+                    deployed ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void (async () => {
+                            setBusy(true);
+                            setError(null);
+                            setMessage(null);
+                            setDeployProgress({
+                              challengeName:
+                                r.challenge_name ||
+                                r.vm_name ||
+                                r.id.slice(0, 8),
+                              teamName: r.team_name || "Unassigned",
+                              mode: "stop",
+                            });
+                            try {
+                              await stopAdMachine(r.id);
+                              setMessage(
+                                `Stopped ${r.vm_name || r.id.slice(0, 8)}.`,
+                              );
+                              await loadTab();
+                            } catch (err) {
+                              if (redirectIfUnauthorized(err, router)) return;
+                              setError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Stop failed",
+                              );
+                            } finally {
+                              setDeployProgress(null);
+                              setBusy(false);
+                            }
+                          })()
+                        }
+                      >
+                        Stop
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void (async () => {
+                            setBusy(true);
+                            setError(null);
+                            setMessage(null);
+                            setDeployProgress({
+                              challengeName:
+                                r.challenge_name ||
+                                r.vm_name ||
+                                r.id.slice(0, 8),
+                              teamName: r.team_name || "Unassigned",
+                              mode: "deploy",
+                            });
+                            try {
+                              await spawnAdMachine(r.id);
+                              setMessage(
+                                `Deployed ${r.vm_name || r.id.slice(0, 8)} from challenge YAML.`,
+                              );
+                              await loadTab();
+                            } catch (err) {
+                              if (redirectIfUnauthorized(err, router)) return;
+                              setError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Deploy failed",
+                              );
+                            } finally {
+                              setDeployProgress(null);
+                              setBusy(false);
+                            }
+                          })()
+                        }
+                      >
+                        Deploy
+                      </Button>
+                    )
                   ) : null}
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setDetail({ kind: "challenge", row: r })}
+                    onClick={() => setDetail({ kind: "machine", row: r })}
                   >
                     View
                   </Button>
-                  {canWrite ? (
+                  {canWrite && !inactive ? (
                     <Button
                       size="sm"
                       variant="ghost"
                       disabled={busy}
                       onClick={() =>
-                        void (async () => {
-                          const nextActive = inactive;
-                          if (!nextActive) {
-                            const ok = await confirm({
-                              title: "Deactivate challenge?",
-                              message: `Marks “${r.name}” inactive. It stays in the event; matchups, services, and machines are kept. You can activate it again later.`,
-                              confirmLabel: "Deactivate",
-                              destructive: true,
-                            });
-                            if (!ok) return;
-                          }
-                          setBusy(true);
-                          setError(null);
-                          setMessage(null);
-                          try {
-                            await updateAdChallenge(r.id, {
-                              is_active: nextActive,
-                            });
-                            setMessage(
-                              nextActive
-                                ? `“${r.name}” is now Active.`
-                                : `“${r.name}” is now Inactive.`,
-                            );
-                            await loadTab();
-                          } catch (err) {
-                            if (redirectIfUnauthorized(err, router)) return;
-                            setError(
-                              err instanceof Error
-                                ? err.message
-                                : "Failed to update challenge status",
-                            );
-                          } finally {
-                            setBusy(false);
-                          }
-                        })()
+                        void confirmAndDelete({
+                          title: "Deactivate machine?",
+                          message: `Deactivate ${r.vm_name || r.id.slice(0, 8)}? It will be stopped and kept inactive. Deploying the challenge again creates a fresh VM with the name from the challenge YAML.`,
+                          successMessage: "Machine deactivated.",
+                          confirmLabel: "Deactivate",
+                          run: async () => {
+                            await deactivateAdMachine(r.id);
+                          },
+                        })
                       }
                     >
-                      {inactive ? "Activate" : "Deactivate"}
+                      Deactivate
+                    </Button>
+                  ) : null}
+                  {canWrite && inactive ? (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void confirmAndDelete({
+                          title: "Activate machine?",
+                          message: `Activate ${r.vm_name || r.id.slice(0, 8)}? This fails if the challenge already has another active VM — deactivate that one first.`,
+                          successMessage: "Machine activated.",
+                          confirmLabel: "Activate",
+                          destructive: false,
+                          run: async () => {
+                            await activateAdMachine(r.id);
+                          },
+                        })
+                      }
+                    >
+                      Activate
                     </Button>
                   ) : null}
                 </div>
@@ -1807,7 +2216,7 @@ export function AdEventDetailView({
                 label="Search"
                 value={filters.q}
                 onChange={(v) => setFilter("q", v)}
-                placeholder="Name, IP pool, status…"
+                placeholder="Name, IP pool…"
               />
               <FilterSelect
                 label="Active"
@@ -1817,18 +2226,6 @@ export function AdEventDetailView({
                 <option value="">All</option>
                 <option value="yes">Active</option>
                 <option value="no">Inactive</option>
-              </FilterSelect>
-              <FilterSelect
-                label="Status"
-                value={filters.status}
-                onChange={(v) => setFilter("status", v)}
-              >
-                <option value="">All statuses</option>
-                {uniqueSorted(namespaces.map((n) => n.status)).map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
               </FilterSelect>
             </AdTabFilterBar>
           }
@@ -1842,11 +2239,6 @@ export function AdEventDetailView({
               key: "ip_pool",
               header: "IP pool",
               render: (r) => r.ip_pool || "—",
-            },
-            {
-              key: "status",
-              header: "Status",
-              render: (r) => r.status || "—",
             },
             {
               key: "active",
@@ -1909,279 +2301,6 @@ export function AdEventDetailView({
                   ) : null}
                 </div>
               ),
-            },
-          ]}
-        />
-      ) : null}
-
-      {tab === "machines" ? (
-        <ResourceTable
-          canWrite={canWrite}
-          busy={busy}
-          rows={filteredMachines}
-          empty="No machines yet. Upload YAML on a challenge and Deploy — the machine appears after success."
-          toolbar={
-            <AdTabFilterBar
-              total={machines.length}
-              shown={filteredMachines.length}
-              hasFilters={hasActiveFilters}
-              onClear={clearFilters}
-            >
-              <FilterTextField
-                label="Search"
-                value={filters.q}
-                onChange={(v) => setFilter("q", v)}
-                placeholder="VM, team, IP, challenge…"
-              />
-              <FilterSelect
-                label="Challenge"
-                value={filters.challenge}
-                onChange={(v) => setFilter("challenge", v)}
-              >
-                <option value="">All challenges</option>
-                {challengeOptions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </FilterSelect>
-              <FilterSelect
-                label="Status"
-                value={filters.status}
-                onChange={(v) => setFilter("status", v)}
-              >
-                <option value="">All statuses</option>
-                {machineStatusOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </FilterSelect>
-              <FilterSelect
-                label="Active"
-                value={filters.active || "all"}
-                onChange={(v) => setFilter("active", v === "all" ? "" : v)}
-              >
-                <option value="all">All</option>
-                <option value="yes">Active</option>
-                <option value="no">Inactive</option>
-              </FilterSelect>
-              <FilterSelect
-                label="Team"
-                value={filters.team}
-                onChange={(v) => setFilter("team", v)}
-              >
-                <option value="">All teams</option>
-                {uniqueSorted(machines.map((m) => m.team_name)).map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </FilterSelect>
-            </AdTabFilterBar>
-          }
-          columns={[
-            {
-              key: "vm",
-              header: "VM",
-              render: (r) => r.vm_name || r.id.slice(0, 8),
-            },
-            {
-              key: "team",
-              header: "Assigned team",
-              render: (r) => r.team_name || "—",
-            },
-            {
-              key: "ch",
-              header: "Challenge",
-              render: (r) => r.challenge_name || r.challenge.slice(0, 8),
-            },
-            {
-              key: "ip",
-              header: "IP",
-              render: (r) => r.ip_address || "—",
-            },
-            {
-              key: "ns",
-              header: "Namespace",
-              render: (r) => r.namespace || r.k8s_namespace || "—",
-            },
-            {
-              key: "status",
-              header: "Status",
-              render: (r) => r.status || "—",
-            },
-            {
-              key: "active",
-              header: "Active",
-              render: (r) =>
-                r.is_active === false ? (
-                  <Badge tone="warning">Inactive</Badge>
-                ) : (
-                  <Badge tone="success">Active</Badge>
-                ),
-            },
-            {
-              key: "auth",
-              header: "Credentials",
-              render: (r) =>
-                [r.auth_token, r.organiser_password, r.maintainer_password].some(
-                  (v) => (v || "").trim(),
-                ) ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setDetail({ kind: "machine", row: r })}
-                  >
-                    View credentials
-                  </Button>
-                ) : (
-                  "—"
-                ),
-            },
-            {
-              key: "actions",
-              header: "",
-              sticky: "right",
-              render: (r) => {
-                const inactive = r.is_active === false;
-                const deployed =
-                  !inactive &&
-                  (r.status === "running" || r.status === "deploying");
-                return (
-                <div className="flex justify-end gap-2">
-                  {canWrite && !inactive ? (
-                    deployed ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void (async () => {
-                            setBusy(true);
-                            setError(null);
-                            setMessage(null);
-                            setDeployProgress({
-                              challengeName:
-                                r.challenge_name ||
-                                r.vm_name ||
-                                r.id.slice(0, 8),
-                              teamName: r.team_name || "Unassigned",
-                              mode: "stop",
-                            });
-                            try {
-                              await stopAdMachine(r.id);
-                              setMessage(
-                                `Stopped ${r.vm_name || r.id.slice(0, 8)}.`,
-                              );
-                              await loadTab();
-                            } catch (err) {
-                              if (redirectIfUnauthorized(err, router)) return;
-                              setError(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Stop failed",
-                              );
-                            } finally {
-                              setDeployProgress(null);
-                              setBusy(false);
-                            }
-                          })()
-                        }
-                      >
-                        Stop
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        disabled={busy}
-                        onClick={() =>
-                          void (async () => {
-                            setBusy(true);
-                            setError(null);
-                            setMessage(null);
-                            setDeployProgress({
-                              challengeName:
-                                r.challenge_name ||
-                                r.vm_name ||
-                                r.id.slice(0, 8),
-                              teamName: r.team_name || "Unassigned",
-                              mode: "deploy",
-                            });
-                            try {
-                              await spawnAdMachine(r.id);
-                              setMessage(
-                                `Deployed ${r.vm_name || r.id.slice(0, 8)} from challenge YAML.`,
-                              );
-                              await loadTab();
-                            } catch (err) {
-                              if (redirectIfUnauthorized(err, router)) return;
-                              setError(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Deploy failed",
-                              );
-                            } finally {
-                              setDeployProgress(null);
-                              setBusy(false);
-                            }
-                          })()
-                        }
-                      >
-                        Deploy
-                      </Button>
-                    )
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setDetail({ kind: "machine", row: r })}
-                  >
-                    View
-                  </Button>
-                  {canWrite && !inactive ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() =>
-                        void confirmAndDelete({
-                          title: "Deactivate machine?",
-                          message: `Deactivate ${r.vm_name || r.id.slice(0, 8)}? It will be stopped and kept inactive. Deploying the challenge again creates a fresh VM with the name from the challenge YAML.`,
-                          successMessage: "Machine deactivated.",
-                          confirmLabel: "Deactivate",
-                          run: async () => {
-                            await deactivateAdMachine(r.id);
-                          },
-                        })
-                      }
-                    >
-                      Deactivate
-                    </Button>
-                  ) : null}
-                  {canWrite && inactive ? (
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void confirmAndDelete({
-                          title: "Activate machine?",
-                          message: `Activate ${r.vm_name || r.id.slice(0, 8)}? This fails if the challenge already has another active VM — deactivate that one first.`,
-                          successMessage: "Machine activated.",
-                          confirmLabel: "Activate",
-                          destructive: false,
-                          run: async () => {
-                            await activateAdMachine(r.id);
-                          },
-                        })
-                      }
-                    >
-                      Activate
-                    </Button>
-                  ) : null}
-                </div>
-                );
-              },
             },
           ]}
         />
@@ -2521,233 +2640,6 @@ export function AdEventDetailView({
         </div>
       ) : null}
 
-      {tab === "playings" ? (
-        <div className="space-y-6">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Ad playings
-                </h3>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Reopen / scorer sync use the newest <em>active</em> playing.
-                  Keep only the playing that has teams and VMs as primary.
-                </p>
-              </div>
-              {canWrite ? (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void (async () => {
-                      const ok = await confirm({
-                        title: "Create a new playing?",
-                        message:
-                          "Creates an inactive playing so it does not steal reopen/scorer from an existing one. Use “Make primary” when it is ready.",
-                        confirmLabel: "Create inactive",
-                      });
-                      if (!ok) return;
-                      setBusy(true);
-                      setError(null);
-                      setMessage(null);
-                      try {
-                        const created = await createAdPlaying({
-                          event: eventId,
-                          is_open: true,
-                          is_active: false,
-                        });
-                        setSelectedPlayingId(created.id);
-                        setMessage(
-                          `Created playing ${created.id.slice(0, 8)}… (inactive). Make it primary when ready.`,
-                        );
-                        await loadTab();
-                      } catch (err) {
-                        if (redirectIfUnauthorized(err, router)) return;
-                        setError(
-                          err instanceof Error
-                            ? err.message
-                            : "Failed to create playing",
-                        );
-                      } finally {
-                        setBusy(false);
-                      }
-                    })()
-                  }
-                >
-                  Create playing
-                </Button>
-              ) : null}
-            </div>
-            <ResourceTable
-              canWrite={false}
-              busy={busy}
-              rows={sortedPlayings}
-              empty="No playings for this event."
-              highlightedRowKey={selectedPlayingId || null}
-              onRowClick={(r) => {
-                setSelectedPlayingId(r.id);
-              }}
-              columns={[
-                {
-                  key: "id",
-                  header: "Playing",
-                  render: (r) => (
-                    <span className="font-mono text-xs">
-                      {r.id.slice(0, 8)}…
-                      {selectedPlayingId === r.id ? (
-                        <span className="ml-2 text-[var(--text-muted)]">
-                          (selected)
-                        </span>
-                      ) : null}
-                    </span>
-                  ),
-                },
-                {
-                  key: "created",
-                  header: "Created",
-                  render: (r) =>
-                    r.created_at ? formatDate(r.created_at) : "—",
-                },
-                {
-                  key: "active",
-                  header: "Active",
-                  render: (r) => (r.is_active === false ? "no" : "yes"),
-                },
-                {
-                  key: "open",
-                  header: "Open",
-                  render: (r) => (r.is_open === false ? "no" : "yes"),
-                },
-                {
-                  key: "teams",
-                  header: "Teams",
-                  render: (r) =>
-                    String(playingStatsById.get(r.id)?.activeTeams ?? 0),
-                },
-                {
-                  key: "ips",
-                  header: "With IP",
-                  render: (r) =>
-                    String(playingStatsById.get(r.id)?.withIp ?? 0),
-                },
-                {
-                  key: "session",
-                  header: "Scorer session",
-                  render: (r) =>
-                    r.scorer_session_id
-                      ? `${r.scorer_session_id.slice(0, 8)}…`
-                      : "—",
-                },
-                {
-                  key: "actions",
-                  header: "",
-                  sticky: "right",
-                  render: (r) => (
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedPlayingId(r.id);
-                        }}
-                      >
-                        Select
-                      </Button>
-                      {canWrite ? (
-                        <>
-                          <Button
-                            size="sm"
-                            disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void makePlayingPrimary(r.id);
-                            }}
-                          >
-                            Make primary
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void (async () => {
-                                setBusy(true);
-                                setError(null);
-                                try {
-                                  await updateAdPlaying(r.id, {
-                                    is_active: r.is_active === false,
-                                  });
-                                  await loadTab();
-                                } catch (err) {
-                                  setError(
-                                    err instanceof Error
-                                      ? err.message
-                                      : "Failed to update playing",
-                                  );
-                                } finally {
-                                  setBusy(false);
-                                }
-                              })();
-                            }}
-                          >
-                            {r.is_active === false
-                              ? "Activate"
-                              : "Deactivate"}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const teamCount =
-                                playingStatsById.get(r.id)?.teams ?? 0;
-                              void confirmAndDelete({
-                                title: "Delete this playing?",
-                                message:
-                                  teamCount > 0
-                                    ? `Deletes playing ${r.id.slice(0, 8)}… and its ${teamCount} matchup${teamCount === 1 ? "" : "s"}, rounds, and scores. This cannot be undone.`
-                                    : `Deletes playing ${r.id.slice(0, 8)}…. This cannot be undone.`,
-                                successMessage: `Playing ${r.id.slice(0, 8)}… deleted.`,
-                                run: async () => {
-                                  await deleteAdPlaying(r.id);
-                                  if (selectedPlayingId === r.id) {
-                                    setSelectedPlayingId("");
-                                  }
-                                },
-                              });
-                            }}
-                          >
-                            Delete
-                          </Button>
-                        </>
-                      ) : null}
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          </div>
-
-          <AdEventRosterView
-            eventId={eventId}
-            hackathonId={hackathonId}
-            canWrite={canWrite}
-            playings={playings}
-            playingTeams={playingTeams}
-            challenges={challenges}
-            platformTeams={platformTeams}
-            selectedPlayingId={selectedPlayingId}
-            onChanged={async () => {
-              await loadRoster();
-            }}
-          />
-        </div>
-      ) : null}
-
       {tab === "submissions" ? (
         <div className="space-y-3">
           <AdTabFilterBar
@@ -2760,7 +2652,7 @@ export function AdEventDetailView({
               label="Search"
               value={filters.q}
               onChange={(v) => setFilter("q", v)}
-              placeholder="Attacker, defender…"
+              placeholder="Team, flag…"
             />
             <FilterSelect
               label="Team"
@@ -2769,7 +2661,7 @@ export function AdEventDetailView({
             >
               <option value="">All teams</option>
               {playingTeams.map((pt) => (
-                <option key={pt.team} value={pt.team}>
+                <option key={pt.id} value={pt.id}>
                   {pt.team_name || pt.team.slice(0, 8)}
                 </option>
               ))}
@@ -2793,22 +2685,49 @@ export function AdEventDetailView({
                 key: "atk",
                 header: "Attacker",
                 render: (r) =>
+                  r.attacker_team_name ||
                   (r.attacker_team && teamNameById.get(r.attacker_team)) ||
-                  r.attacker_team?.slice(0, 8) ||
                   "—",
               },
               {
                 key: "def",
                 header: "Defender",
                 render: (r) =>
+                  r.defender_team_name ||
                   (r.defender_team && teamNameById.get(r.defender_team)) ||
-                  r.defender_team?.slice(0, 8) ||
                   "—",
+              },
+              {
+                key: "submitted_flag",
+                header: "Submitted flag",
+                render: (r) => (
+                  <CopyableText
+                    value={r.submitted_flag || r.flag || ""}
+                    mono
+                    maxWidthClass="max-w-[160px]"
+                  />
+                ),
+              },
+              {
+                key: "correct_flag",
+                header: "Correct flag",
+                render: (r) => (
+                  <CopyableText
+                    value={r.correct_flag || ""}
+                    mono
+                    maxWidthClass="max-w-[160px]"
+                  />
+                ),
               },
               {
                 key: "valid",
                 header: "Valid",
-                render: (r) => (r.is_valid ? "yes" : "no"),
+                render: (r) =>
+                  r.is_valid ? (
+                    <Badge tone="success">Valid</Badge>
+                  ) : (
+                    <Badge tone="danger">Invalid</Badge>
+                  ),
               },
               {
                 key: "score",
@@ -2817,13 +2736,17 @@ export function AdEventDetailView({
               },
               {
                 key: "time",
-                header: "Submitted",
+                header: "Time",
                 render: (r) =>
                   r.submit_time ? formatDate(r.submit_time) : "—",
               },
             ])}
           />
         </div>
+      ) : null}
+
+      {tab === "adjustments" ? (
+        <AdScoreAdjustmentsView eventId={eventId} canWrite={canWrite} />
       ) : null}
 
       {tab === "uptime" ? (
@@ -3054,6 +2977,551 @@ export function AdEventDetailView({
             await Promise.all([loadTab(), loadRoster()]);
           }}
         />
+      ) : null}
+
+      {ipOverviewChallengeId ? (
+        <ModalShell
+          open
+          onClose={() => {
+            setIpOverviewChallengeId(null);
+            setIpOverviewSearch("");
+          }}
+          panelClassName="max-w-2xl"
+          ariaLabel="Team IP map"
+        >
+          {(() => {
+            const challenge =
+              ipOverviewChallenge ||
+              ({
+                id: ipOverviewChallengeId,
+                name: "Challenge",
+              } as AdChallenge);
+            // Prefer live machines state (refreshed after deploy/stop) over the
+            // challenge summary snapshot so the open modal updates in place.
+            const liveMachines = machines.filter(
+              (m) =>
+                m.challenge === challenge.id &&
+                (!m.event || m.event === eventId),
+            );
+            const summaryInstances = eventInstances(challenge, eventId);
+            const assigned = playingTeams.filter(
+              (pt) => pt.challenge === challenge.id,
+            );
+            const usedMachineIds = new Set<string>();
+            const liveStatuses = new Set(["running", "deploying"]);
+
+            type MapRow = {
+              id: string;
+              team: string;
+              ip: string;
+              status: string;
+              machineId: string | null;
+              playingTeamId: string | null;
+            };
+
+            const matchMachine = (pt: AdPlayingTeam) => {
+              const fromLive =
+                liveMachines.find(
+                  (m) =>
+                    m.playing_team === pt.id ||
+                    m.playing_team_id === pt.id,
+                ) ||
+                liveMachines.find(
+                  (m) =>
+                    (m.team_name || "").trim() &&
+                    (m.team_name || "").trim() ===
+                      (pt.team_name || "").trim() &&
+                    !usedMachineIds.has(m.id),
+                ) ||
+                (pt.machine_id
+                  ? liveMachines.find((m) => m.id === pt.machine_id)
+                  : undefined);
+              if (fromLive) return fromLive;
+              return (
+                summaryInstances.find((m) => m.playing_team === pt.id) ||
+                summaryInstances.find(
+                  (m) =>
+                    (m.team_name || "").trim() &&
+                    (m.team_name || "").trim() ===
+                      (pt.team_name || "").trim() &&
+                    !usedMachineIds.has(m.id),
+                ) ||
+                (pt.machine_id
+                  ? summaryInstances.find((m) => m.id === pt.machine_id)
+                  : undefined)
+              );
+            };
+
+            const rows: MapRow[] = [];
+            for (const pt of assigned) {
+              const machine = matchMachine(pt);
+              if (machine) usedMachineIds.add(machine.id);
+              rows.push({
+                id: pt.id,
+                team: pt.team_name || pt.team.slice(0, 8),
+                ip: machine?.ip_address || pt.machine_ip || "—",
+                status: machine?.status || pt.machine_status || "—",
+                machineId: machine?.id || pt.machine_id || null,
+                playingTeamId: pt.id,
+              });
+            }
+            for (const m of liveMachines) {
+              if (usedMachineIds.has(m.id)) continue;
+              rows.push({
+                id: `machine:${m.id}`,
+                team: m.team_name || "team-less",
+                ip: m.ip_address || "—",
+                status: m.status || "—",
+                machineId: m.id,
+                playingTeamId: m.playing_team || m.playing_team_id || null,
+              });
+            }
+            for (const m of summaryInstances) {
+              if (usedMachineIds.has(m.id)) continue;
+              if (liveMachines.some((lm) => lm.id === m.id)) continue;
+              rows.push({
+                id: `machine:${m.id}`,
+                team: m.team_name || "team-less",
+                ip: m.ip_address || "—",
+                status: m.status || "—",
+                machineId: m.id,
+                playingTeamId: m.playing_team || null,
+              });
+            }
+
+            const needle = ipOverviewSearch.trim().toLowerCase();
+            const filtered = needle
+              ? rows.filter(
+                  (row) =>
+                    row.team.toLowerCase().includes(needle) ||
+                    row.ip.toLowerCase().includes(needle) ||
+                    row.status.toLowerCase().includes(needle),
+                )
+              : rows;
+
+            const refreshOverview = async () => {
+              await Promise.all([loadTab(), loadRoster()]);
+            };
+
+            const deployRow = async (row: MapRow) => {
+              if (!canWrite) return;
+              setBusy(true);
+              setError(null);
+              setMessage(null);
+              setDeployProgress({
+                challengeName: challenge.name,
+                teamName: row.team,
+                mode: "deploy",
+              });
+              try {
+                if (row.machineId) {
+                  await spawnAdMachine(row.machineId);
+                  setMessage(`Deployed instance for ${row.team}.`);
+                } else if (row.playingTeamId) {
+                  const result = await spawnAdChallenge(
+                    challenge.id,
+                    eventId,
+                    { playingTeam: row.playingTeamId },
+                  );
+                  const fail = (result.errors || [])
+                    .map((e) => e.error)
+                    .join("; ");
+                  if (!result.spawned?.length) {
+                    setError(fail || "Deploy finished with no machine created.");
+                  } else {
+                    setMessage(
+                      `Deployed ${result.spawned[0].vm_name || "instance"} for ${row.team}.`,
+                    );
+                  }
+                } else {
+                  setError("No team or machine to deploy for this row.");
+                }
+                await refreshOverview();
+              } catch (err) {
+                if (redirectIfUnauthorized(err, router)) return;
+                setError(
+                  err instanceof Error ? err.message : "Deploy failed",
+                );
+              } finally {
+                setDeployProgress(null);
+                setBusy(false);
+              }
+            };
+
+            const stopRow = async (row: MapRow) => {
+              if (!canWrite || !row.machineId) return;
+              setBusy(true);
+              setError(null);
+              setMessage(null);
+              setDeployProgress({
+                challengeName: challenge.name,
+                teamName: row.team,
+                mode: "stop",
+              });
+              try {
+                await stopAdMachine(row.machineId);
+                setMessage(`Stopped instance for ${row.team}.`);
+                await refreshOverview();
+              } catch (err) {
+                if (redirectIfUnauthorized(err, router)) return;
+                setError(err instanceof Error ? err.message : "Stop failed");
+              } finally {
+                setDeployProgress(null);
+                setBusy(false);
+              }
+            };
+
+            return (
+              <div className="flex flex-col">
+                <div className="border-b border-[var(--border)] px-5 py-4">
+                  <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Team ↔ IP
+                  </p>
+                  <h3 className="mt-1 text-base font-semibold text-[var(--text)]">
+                    {challenge.name}
+                  </h3>
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                    {rows.length} instance
+                    {rows.length === 1 ? "" : "s"} across assigned teams
+                  </p>
+                </div>
+
+                <div className="space-y-3 px-5 py-4">
+                  <FilterTextField
+                    label="Search"
+                    value={ipOverviewSearch}
+                    onChange={setIpOverviewSearch}
+                    placeholder="Team, IP, or status…"
+                  />
+
+                  <div className="overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border)]">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-[var(--surface-raised)]/50 text-xs uppercase tracking-wide text-[var(--text-muted)]">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">#</th>
+                          <th className="px-3 py-2 font-medium">Team</th>
+                          <th className="px-3 py-2 font-medium">IP</th>
+                          <th className="px-3 py-2 font-medium">Status</th>
+                          {canWrite ? (
+                            <th className="px-3 py-2 font-medium text-right">
+                              Action
+                            </th>
+                          ) : null}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={canWrite ? 5 : 4}
+                              className="px-3 py-8 text-center text-xs text-[var(--text-muted)]"
+                            >
+                              {rows.length === 0
+                                ? "No teams or instances for this challenge yet."
+                                : "No rows match your search."}
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map((row, idx) => {
+                            const statusKey = row.status.toLowerCase();
+                            const isLive = liveStatuses.has(statusKey);
+                            const isStopping = statusKey === "stopping";
+                            const canStop =
+                              Boolean(row.machineId) && isLive && !isStopping;
+                            const canDeploy =
+                              !isLive &&
+                              !isStopping &&
+                              Boolean(row.machineId || row.playingTeamId);
+                            return (
+                              <tr
+                                key={row.id}
+                                className="border-t border-[var(--border)]"
+                              >
+                                <td className="px-3 py-2.5 text-xs text-[var(--text-muted)]">
+                                  {idx + 1}
+                                </td>
+                                <td className="px-3 py-2.5 font-medium text-[var(--text)]">
+                                  {row.team}
+                                </td>
+                                <td className="px-3 py-2.5 font-mono text-xs text-[var(--text)]">
+                                  {row.ip}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  {row.status && row.status !== "—" ? (
+                                    <Badge
+                                      tone={
+                                        statusKey === "running"
+                                          ? "success"
+                                          : statusKey === "deploying" ||
+                                              statusKey === "stopping"
+                                            ? "warning"
+                                            : statusKey === "failed" ||
+                                                statusKey === "error"
+                                              ? "danger"
+                                              : "neutral"
+                                      }
+                                    >
+                                      {row.status}
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-xs text-[var(--text-muted)]">
+                                      —
+                                    </span>
+                                  )}
+                                </td>
+                                {canWrite ? (
+                                  <td className="px-3 py-2.5 text-right">
+                                    {canStop ? (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        disabled={busy}
+                                        onClick={() => void stopRow(row)}
+                                      >
+                                        Stop
+                                      </Button>
+                                    ) : canDeploy ? (
+                                      <Button
+                                        size="sm"
+                                        disabled={busy}
+                                        onClick={() => void deployRow(row)}
+                                      >
+                                        Deploy
+                                      </Button>
+                                    ) : (
+                                      <span className="text-xs text-[var(--text-muted)]">
+                                        —
+                                      </span>
+                                    )}
+                                  </td>
+                                ) : null}
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="flex justify-end border-t border-[var(--border)] px-5 py-3">
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      setIpOverviewChallengeId(null);
+                      setIpOverviewSearch("");
+                    }}
+                  >
+                    Close
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+        </ModalShell>
+      ) : null}
+
+      {assignChallenge ? (
+        <ModalShell
+          open
+          onClose={() => {
+            if (busy) return;
+            setAssignChallenge(null);
+            setAssignTeamIds(new Set());
+          }}
+          panelClassName="max-w-lg"
+          ariaLabel="Manage challenge teams"
+        >
+          {(() => {
+            const assigned = playingTeams.filter(
+              (pt) => pt.challenge === assignChallenge.id,
+            );
+            const freeTeams = platformTeams.filter(
+              (t) => !playingTeams.some((pt) => pt.team === t.id),
+            );
+            const selectedCount = assignTeamIds.size;
+            const toggleTeam = (teamId: string) => {
+              setAssignTeamIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(teamId)) next.delete(teamId);
+                else next.add(teamId);
+                return next;
+              });
+            };
+            return (
+              <div className="flex flex-col">
+                <div className="border-b border-[var(--border)] px-5 py-4">
+                  <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Challenge teams
+                  </p>
+                  <h3 className="mt-1 text-base font-semibold text-[var(--text)]">
+                    {assignChallenge.name}
+                  </h3>
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                    One challenge can be defended by one or more teams.
+                  </p>
+                </div>
+
+                <div className="space-y-5 px-5 py-5">
+                  <section className="space-y-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                        Assigned
+                      </p>
+                      <span className="text-xs text-[var(--text-muted)]">
+                        {assigned.length} team
+                        {assigned.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    {assigned.length > 0 ? (
+                      <ul className="divide-y divide-[var(--border)] rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)]">
+                        {assigned.map((pt) => (
+                          <li
+                            key={pt.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-[var(--text)]">
+                                {pt.team_name || pt.team.slice(0, 8)}
+                              </p>
+                              {pt.team_code ? (
+                                <p className="truncate text-xs text-[var(--text-muted)]">
+                                  {pt.team_code}
+                                </p>
+                              ) : null}
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() =>
+                                void (async () => {
+                                  const ok = await confirm({
+                                    title: "Remove team assignment?",
+                                    message: `Remove ${pt.team_name || "this team"} from “${assignChallenge.name}”?`,
+                                    confirmLabel: "Remove",
+                                    destructive: true,
+                                  });
+                                  if (!ok) return;
+                                  setBusy(true);
+                                  setError(null);
+                                  try {
+                                    await deleteAdPlayingTeam(pt.id);
+                                    setMessage("Team removed from challenge.");
+                                    await loadRoster();
+                                  } catch (err) {
+                                    if (redirectIfUnauthorized(err, router))
+                                      return;
+                                    setError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Failed to remove team",
+                                    );
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                })()
+                              }
+                            >
+                              Remove
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="rounded-[var(--radius-sm)] border border-dashed border-[var(--border)] px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+                        No teams assigned yet
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="space-y-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                        Available teams
+                      </p>
+                      <span className="text-xs text-[var(--text-muted)]">
+                        {selectedCount} selected
+                      </span>
+                    </div>
+                    {freeTeams.length > 0 ? (
+                      <div className="space-y-3">
+                        <ul className="max-h-56 overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)]">
+                          {freeTeams.map((t) => {
+                            const checked = assignTeamIds.has(t.id);
+                            return (
+                              <li
+                                key={t.id}
+                                className="border-b border-[var(--border)] last:border-b-0"
+                              >
+                                <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5">
+                                  <input
+                                    type="checkbox"
+                                    className="size-4 shrink-0 accent-[var(--accent)]"
+                                    checked={checked}
+                                    disabled={busy}
+                                    onChange={() => toggleTeam(t.id)}
+                                  />
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-sm font-medium text-[var(--text)]">
+                                      {t.name}
+                                    </span>
+                                    {t.team_code ? (
+                                      <span className="block truncate text-xs text-[var(--text-muted)]">
+                                        {t.team_code}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <div className="flex justify-end">
+                          <Button
+                            disabled={busy || selectedCount === 0}
+                            onClick={() =>
+                              void (async () => {
+                                const ids = [...assignTeamIds];
+                                const ok = await assignTeamsToChallenge(
+                                  ids,
+                                  assignChallenge.id,
+                                );
+                                if (!ok) return;
+                                setAssignTeamIds(new Set());
+                              })()
+                            }
+                          >
+                            Add
+                            {selectedCount > 0 ? ` (${selectedCount})` : ""}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Every event team is already assigned to a challenge.
+                      </p>
+                    )}
+                  </section>
+                </div>
+
+                <div className="flex justify-end border-t border-[var(--border)] px-5 py-3">
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      setAssignChallenge(null);
+                      setAssignTeamIds(new Set());
+                    }}
+                  >
+                    Done
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+        </ModalShell>
       ) : null}
     </div>
   );

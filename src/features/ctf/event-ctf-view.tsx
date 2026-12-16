@@ -26,7 +26,6 @@ import {
 } from "@/features/settings/settings-api";
 import { onPlayingScheduleChanged } from "@/features/settings/playing-schedule-sync";
 import { redirectIfUnauthorized } from "@/lib/client-api";
-import { formatDate } from "@/lib/format";
 
 type Props = { hackathonId: string };
 
@@ -83,14 +82,12 @@ export function EventCtfView({ hackathonId }: Props) {
   }, [activeId, load]);
 
   const ctf = playing.modes?.ctf;
-  const event = playing.event;
 
   return (
     <div className="w-full space-y-4">
       <PageHeader
         eyebrow="CTF"
         title="Play window"
-        description="Jeopardy / challenge track for this event. CTF time is independent of the Hackathon Event envelope."
         actions={
           <Link href={`/events/${activeId}/hackathon`}>
             <Button variant="secondary" size="sm">
@@ -120,35 +117,8 @@ export function EventCtfView({ hackathonId }: Props) {
             />
             <ListPageStatsDot />
             <ListPageStat
-              label="CTF start"
-              value={ctf?.start ? formatDate(ctf.start) : "—"}
-            />
-            <ListPageStatsDot />
-            <ListPageStat
-              label="CTF end"
-              value={
-                ctf?.isInfinite
-                  ? "Infinite"
-                  : ctf?.end
-                    ? formatDate(ctf.end)
-                    : "—"
-              }
-            />
-            <ListPageStatsDot />
-            <ListPageStat
               label="Challenges on CTF"
               value={String(playing.challenge_count ?? 0)}
-            />
-            <ListPageStatsDot />
-            <ListPageStat
-              label="Event window"
-              value={
-                event?.isInfinite
-                  ? "Infinite"
-                  : event?.start
-                    ? `${formatDate(event.start)} → ${event.end ? formatDate(event.end) : "—"}`
-                    : "—"
-              }
             />
           </ListPageStats>
 
@@ -157,7 +127,7 @@ export function EventCtfView({ hackathonId }: Props) {
             showEvent={false}
             visibleModes={["ctf"]}
             title="CTF schedule"
-            description="Set the CTF play clock here. Event start/end do not gate CTF — edit the Event envelope under Hackathon if needed."
+            description=""
             onSaved={(next) => setPlaying(next)}
           />
         </>

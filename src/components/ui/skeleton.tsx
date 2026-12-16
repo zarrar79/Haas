@@ -28,25 +28,30 @@ type TableSkeletonProps = {
   columns?: number;
   rows?: number;
   selectable?: boolean;
+  /** Stretch the shell to fill available height (full-page loaders). */
+  fill?: boolean;
+  className?: string;
 };
 
 export function TableSkeleton({
   columns = 5,
   rows = 8,
   selectable = false,
+  fill = false,
+  className = "",
 }: TableSkeletonProps) {
   const colCount = Math.max(1, columns);
   const rowCount = Math.max(1, rows);
 
   return (
     <div
-      className={TABLE_SHELL_CLASS}
+      className={`${TABLE_SHELL_CLASS} ${fill ? "flex min-h-0 flex-1 flex-col" : ""} ${className}`}
       role="status"
       aria-live="polite"
       aria-busy="true"
       aria-label="Loading table"
     >
-      <div className={TABLE_SCROLL_CLASS}>
+      <div className={`${TABLE_SCROLL_CLASS} ${fill ? "min-h-0 flex-1" : ""}`}>
         <table className={TABLE_ELEMENT_CLASS}>
           <thead className="border-b border-[var(--border-strong)] bg-[var(--surface-raised)]">
             <tr>
@@ -90,6 +95,29 @@ export function TableSkeleton({
   );
 }
 
+export function ToolbarSkeleton() {
+  return (
+    <div
+      className="flex flex-wrap items-end gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
+      aria-hidden
+    >
+      <div className="min-w-[12rem] flex-1 space-y-2 sm:max-w-xs">
+        <Skeleton className="h-3 w-14" />
+        <Skeleton className="h-9 w-full" />
+      </div>
+      <div className="w-36 space-y-2">
+        <Skeleton className="h-3 w-12" />
+        <Skeleton className="h-9 w-full" />
+      </div>
+      <div className="w-36 space-y-2">
+        <Skeleton className="h-3 w-16" />
+        <Skeleton className="h-9 w-full" />
+      </div>
+      <Skeleton className="h-9 w-24" />
+    </div>
+  );
+}
+
 export function StatsGridSkeleton({ count = 4 }: { count?: number }) {
   return (
     <div
@@ -111,10 +139,16 @@ export function StatsGridSkeleton({ count = 4 }: { count?: number }) {
   );
 }
 
-export function FormSkeleton({ fields = 6 }: { fields?: number }) {
+export function FormSkeleton({
+  fields = 6,
+  fill = false,
+}: {
+  fields?: number;
+  fill?: boolean;
+}) {
   return (
     <div
-      className="space-y-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5"
+      className={`space-y-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 ${fill ? "min-h-0 flex-1" : ""}`}
       role="status"
       aria-busy="true"
       aria-label="Loading form"
@@ -126,14 +160,22 @@ export function FormSkeleton({ fields = 6 }: { fields?: number }) {
         </div>
       ))}
       <Skeleton className="mt-2 h-10 w-32" />
+      {fill ? (
+        <div className="mt-6 space-y-3 border-t border-[var(--border)] pt-6">
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-3 w-40" />
+          <Skeleton className="h-32 w-full" />
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export function DashboardSkeleton() {
+export function DashboardSkeleton({ fill = false }: { fill?: boolean } = {}) {
   return (
     <div
-      className="space-y-4"
+      className={`space-y-4 ${fill ? "flex min-h-0 flex-1 flex-col" : ""}`}
       role="status"
       aria-busy="true"
       aria-label="Loading dashboard"
@@ -149,18 +191,68 @@ export function DashboardSkeleton() {
           <Skeleton className="h-48 w-full" />
         </div>
       </div>
-      <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+      <div
+        className={`rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 ${fill ? "flex min-h-0 flex-1 flex-col" : ""}`}
+      >
         <Skeleton className="mb-4 h-4 w-36" />
-        <TableSkeleton columns={4} rows={5} />
+        <TableSkeleton columns={4} rows={fill ? 12 : 5} fill={fill} />
       </div>
     </div>
   );
 }
 
-export function PageSkeleton({ variant = "dashboard" }: { variant?: "dashboard" | "form" | "table" }) {
-  if (variant === "form") return <FormSkeleton />;
-  if (variant === "table") return <TableSkeleton />;
-  return <DashboardSkeleton />;
+export function PageHeaderSkeleton() {
+  return (
+    <div
+      className="mb-3 flex flex-wrap items-center justify-between gap-3"
+      aria-hidden
+    >
+      <div className="min-w-0 space-y-2">
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-6 w-52" />
+        <Skeleton className="h-3 w-72 max-w-full" />
+      </div>
+      <div className="flex gap-2">
+        <Skeleton className="h-9 w-24" />
+        <Skeleton className="h-9 w-28" />
+      </div>
+    </div>
+  );
+}
+
+/** Remaining viewport under sticky app header + page padding. */
+const PAGE_SKELETON_MIN_H =
+  "min-h-[calc(100dvh-var(--header-height)-2.5rem)]";
+
+export function PageSkeleton({
+  variant = "dashboard",
+  withHeader = true,
+}: {
+  variant?: "dashboard" | "form" | "table";
+  /** Include a header placeholder so the full page layout matches loaded views. */
+  withHeader?: boolean;
+}) {
+  const body =
+    variant === "form" ? (
+      <FormSkeleton fields={8} fill />
+    ) : variant === "table" ? (
+      <TableSkeleton columns={6} rows={16} fill />
+    ) : (
+      <DashboardSkeleton fill />
+    );
+
+  return (
+    <div
+      className={`flex w-full flex-col gap-4 ${PAGE_SKELETON_MIN_H}`}
+      role="status"
+      aria-busy="true"
+      aria-label="Loading page"
+    >
+      {withHeader ? <PageHeaderSkeleton /> : null}
+      {withHeader && variant === "table" ? <ToolbarSkeleton /> : null}
+      <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+    </div>
+  );
 }
 
 export function InlineSkeleton({ lines = 3 }: { lines?: number }) {

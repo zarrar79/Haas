@@ -24,18 +24,14 @@ export default function EventKothSchedulePage() {
 
   return (
     <div className="w-full space-y-4">
-      <PageHeader
-        eyebrow="King of the Hill"
-        title="Play window"
-        description="KOTH round timing is independent of the Hackathon Event envelope and CTF."
-      />
+      <PageHeader eyebrow="King of the Hill" title="Play window" />
       <EventModeSubnav items={kothSubnavItems(activeId)} />
       <EventModeSchedulePanel
         hackathonId={activeId}
         showEvent={false}
         visibleModes={["koth"]}
         title="KOTH schedule"
-        description="Updates the latest active KOTH session start/end. Manage sessions under Sessions."
+        description=""
       />
     </div>
   );

@@ -5,9 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { Alert } from "@/components/ui/alert";
+import {
+  ParallelPage,
+  SectionGate,
+  useLoadTasks,
+} from "@/components/ui/async-boundary";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
-import { PageLoader } from "@/components/ui/loader";
 import {
   getOverviewAnalyticsBundle,
   type OverviewAnalyticsBundle,
@@ -30,28 +34,26 @@ export function EventOverview() {
     null,
   );
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const { loading, runAll } = useLoadTasks(["hackathon", "analytics"]);
 
   const load = useCallback(async () => {
     if (!hackathonId) return;
-    setIsLoading(true);
     setError(null);
     try {
-      const [h, bundle] = await Promise.all([
-        getHackathon(hackathonId),
-        getOverviewAnalyticsBundle(hackathonId, {
-          period: DEFAULT_PERIOD,
-          limit: "15",
-        }),
-      ]);
-      setHackathon(h);
-      setAnalytics(bundle);
+      const result = await runAll({
+        hackathon: () => getHackathon(hackathonId),
+        analytics: () =>
+          getOverviewAnalyticsBundle(hackathonId, {
+            period: DEFAULT_PERIOD,
+            limit: "15",
+          }),
+      });
+      setHackathon(result.hackathon);
+      setAnalytics(result.analytics);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load overview");
-    } finally {
-      setIsLoading(false);
     }
-  }, [hackathonId]);
+  }, [hackathonId, runAll]);
 
   useEffect(() => {
     if (!hackathonId) return;
@@ -64,33 +66,43 @@ export function EventOverview() {
   }
 
   return (
-    <div className="w-full">
-      <PageHeader
-        eyebrow="Event workspace"
-        title={hackathonLabel(hackathon, "Event dashboard")}
-        actions={
-          <>
-            <Link href={`/hackathons/${hackathonId}`}>
-              <Button variant="secondary">Event details</Button>
-            </Link>
-            <Button variant="ghost" onClick={() => router.push("/hackathons")}>
-              All events
-            </Button>
-          </>
-        }
-      />
+    <ParallelPage
+      loading={loading}
+      hasData={Boolean(analytics)}
+      variant="dashboard"
+      label="Loading event overview…"
+    >
+      <div className="w-full">
+        <PageHeader
+          eyebrow="Event workspace"
+          title={hackathonLabel(hackathon, "Event dashboard")}
+          actions={
+            <>
+              <Link href={`/hackathons/${hackathonId}`}>
+                <Button variant="secondary">Event details</Button>
+              </Link>
+              <Button variant="ghost" onClick={() => router.push("/hackathons")}>
+                All events
+              </Button>
+            </>
+          }
+        />
 
-      {error ? (
-        <div className="mb-4">
-          <Alert variant="error">{error}</Alert>
-        </div>
-      ) : null}
+        {error ? (
+          <div className="mb-4">
+            <Alert variant="error">{error}</Alert>
+          </div>
+        ) : null}
 
-      {isLoading ? (
-        <PageLoader label="Loading event overview…" />
-      ) : analytics ? (
-        <OverviewAnalyticsView data={analytics} periodLabel={DEFAULT_PERIOD} />
-      ) : null}
-    </div>
+        <SectionGate loading={!analytics && !error} variant="dashboard">
+          {analytics ? (
+            <OverviewAnalyticsView
+              data={analytics}
+              periodLabel={DEFAULT_PERIOD}
+            />
+          ) : null}
+        </SectionGate>
+      </div>
+    </ParallelPage>
   );
 }

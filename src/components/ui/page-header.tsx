@@ -12,7 +12,7 @@ export function PageHeader({
   actions,
 }: PageHeaderProps) {
   return (
-    <header className="mb-3 flex flex-wrap items-start justify-between gap-3">
+    <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         {eyebrow ? (
           <p className="text-[0.65rem] font-bold uppercase leading-none tracking-[0.08em] text-[var(--text-muted)]">

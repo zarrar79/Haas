@@ -11,7 +11,10 @@ import {
 } from "@/features/users/profile-fields-display";
 import { TeamTypeDisplay } from "@/features/users/team-type-display";
 import type { EventUser } from "@/features/users/users-api";
-import { eventUserLabel } from "@/features/users/users-api";
+import {
+  eventUserLabel,
+  teamMembershipStatus,
+} from "@/features/users/users-api";
 import { formatDate } from "@/lib/format";
 import { hackathonLabel } from "@/lib/display-name";
 
@@ -135,11 +138,16 @@ export function UserProfileSummary({ user, compact }: Props) {
                 </span>
                 <span className="flex flex-wrap gap-1">
                   {team.is_captain ? <Badge tone="warning">Captain</Badge> : null}
-                  {team.is_approved === false ? (
-                    <Badge tone="warning">Pending</Badge>
-                  ) : (
-                    <Badge tone="success">Approved</Badge>
-                  )}
+                  {(() => {
+                    const status = teamMembershipStatus(team);
+                    if (status === "rejected") {
+                      return <Badge tone="danger">Rejected</Badge>;
+                    }
+                    if (status === "pending") {
+                      return <Badge tone="warning">Pending</Badge>;
+                    }
+                    return <Badge tone="success">Approved</Badge>;
+                  })()}
                 </span>
               </li>
             ))}

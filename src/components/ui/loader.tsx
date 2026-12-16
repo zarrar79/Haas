@@ -61,14 +61,20 @@ export function PageLoader({
   label = "Loading workspace…",
   className = "",
   variant = "dashboard",
+  withHeader = true,
 }: {
   label?: string;
   className?: string;
   variant?: "dashboard" | "form" | "table";
+  withHeader?: boolean;
 }) {
   return (
-    <div className={`w-full ${className}`} aria-label={label}>
-      <PageSkeleton variant={variant} />
+    <div
+      className={`loader-panel flex w-full flex-col ${className}`}
+      aria-label={label}
+    >
+      <PageSkeleton variant={variant} withHeader={withHeader} />
+      <span className="sr-only">{label}</span>
     </div>
   );
 }

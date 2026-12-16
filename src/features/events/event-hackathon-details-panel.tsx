@@ -1,11 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { FormTextarea } from "@/components/ui/form-fields";
 import { FormSkeleton } from "@/components/ui/skeleton";
 import { TextField } from "@/components/ui/text-field";
@@ -25,12 +31,13 @@ import {
   patchPlaying,
 } from "@/features/settings/settings-api";
 import { notifyPlayingScheduleChanged } from "@/features/settings/playing-schedule-sync";
-import { EventLiveDashboardSettingsPanel } from "@/features/events/event-live-dashboard-settings-panel";
-import { EventModeSchedulePanel } from "@/features/events/event-mode-schedule-panel";
+import {
+  EventLiveDashboardSettingsPanel,
+  type EventLiveDashboardSettingsHandle,
+} from "@/features/events/event-live-dashboard-settings-panel";
+import { EventModesOverview } from "@/features/events/event-modes-overview";
 import { HackathonQuickActions } from "@/features/hackathons/hackathon-quick-actions";
 import { HackathonUserAssignmentSection } from "@/features/hackathons/hackathon-user-assignment-section";
-import { OrganizationPicker } from "@/features/organizations/organization-picker";
-import { SponsorPicker } from "@/features/sponsors/sponsor-picker";
 import type { SystemUser } from "@/features/system/system-api";
 import { redirectIfUnauthorized } from "@/lib/client-api";
 import type { Hackathon } from "@/types/hackathon";
@@ -60,15 +67,27 @@ function coerceBool(value: unknown): boolean {
   );
 }
 
+export type EventHackathonDetailsHandle = {
+  save: () => Promise<void>;
+};
+
 type Props = {
   hackathonId: string;
   onSaved?: (hackathon: Hackathon) => void;
+  onSavingChange?: (saving: boolean) => void;
 };
 
-export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
+export const EventHackathonDetailsPanel = forwardRef<
+  EventHackathonDetailsHandle,
+  Props
+>(function EventHackathonDetailsPanel(
+  { hackathonId, onSaved, onSavingChange },
+  ref,
+) {
   const router = useRouter();
   const { isRoot, isPlatformOperator, canMutateEvent } = useHaasAccess();
   const canWrite = canMutateEvent(hackathonId);
+  const liveDashboardRef = useRef<EventLiveDashboardSettingsHandle>(null);
 
   const [hackathon, setHackathon] = useState<Hackathon | null>(null);
   const [teamCount, setTeamCount] = useState<number | null>(null);
@@ -96,8 +115,6 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
   );
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [assigneeUsers, setAssigneeUsers] = useState<SystemUser[]>([]);
-  const [sponsorIds, setSponsorIds] = useState<string[]>([]);
-  const [organizationId, setOrganizationId] = useState<string | null>(null);
 
   function applyLoadedHackathon(data: Hackathon) {
     setName(data.name || "");
@@ -109,8 +126,6 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
     setIsInfinite(coerceBool(data.is_infinite));
     setIsPlatformLive(coerceBool(data.is_platform_live));
     setIsActive(coerceBool(data.is_active));
-    setSponsorIds((data.sponsors || []).map((s) => s.id));
-    setOrganizationId(data.city || data.organization?.id || null);
   }
 
   const load = useCallback(async () => {
@@ -177,10 +192,10 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
     }
   }
 
-  async function handleSave(event: FormEvent) {
-    event.preventDefault();
+  const save = useCallback(async () => {
     if (!canWrite) return;
     setIsSaving(true);
+    onSavingChange?.(true);
     setError(null);
     setSuccess(null);
 
@@ -188,11 +203,13 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
       if (!startDatetime || !endDatetime) {
         setError("Start and end are required when the event is timed.");
         setIsSaving(false);
+        onSavingChange?.(false);
         return;
       }
       if (new Date(endDatetime).getTime() < new Date(startDatetime).getTime()) {
         setError("End datetime cannot be before start datetime.");
         setIsSaving(false);
+        onSavingChange?.(false);
         return;
       }
     }
@@ -200,6 +217,7 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
     if ((isRoot || isPlatformOperator) && assigneeIds.length === 0) {
       setError("Add at least one event administrator.");
       setIsSaving(false);
+      onSavingChange?.(false);
       return;
     }
 
@@ -212,8 +230,6 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
         // Platform Live is provisioned once via ensure_platform_live — not toggled here.
         is_infinite: isInfinite || isPlatformLive,
         is_active: isActive,
-        city: organizationId,
-        sponsor_ids: sponsorIds,
         ...(isInfinite || isPlatformLive
           ? {}
           : {
@@ -252,15 +268,41 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
         );
       }
 
-      setSuccess("Hackathon details saved.");
+      await liveDashboardRef.current?.save();
+
+      setSuccess("Saved.");
       notifyPlayingScheduleChanged(hackathonId);
       onSaved?.(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
+      throw err;
     } finally {
       setIsSaving(false);
+      onSavingChange?.(false);
     }
-  }
+  }, [
+    adminBindings,
+    allowTeamRegistration,
+    assigneeIds,
+    canWrite,
+    description,
+    discordLink,
+    displayName,
+    endDatetime,
+    hackathonId,
+    isActive,
+    isInfinite,
+    isPlatformLive,
+    isPlatformOperator,
+    isRoot,
+    name,
+    onSaved,
+    onSavingChange,
+    showToClients,
+    startDatetime,
+  ]);
+
+  useImperativeHandle(ref, () => ({ save }), [save]);
 
   if (isLoading) {
     return <FormSkeleton fields={8} />;
@@ -271,7 +313,7 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {hackathon.is_deleted ? (
@@ -298,195 +340,144 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
       {error ? <Alert variant="error">{error}</Alert> : null}
       {success ? <Alert variant="success">{success}</Alert> : null}
 
-      <form
-        onSubmit={handleSave}
-        className="grid gap-5 lg:grid-cols-2"
-      >
-        <div className="flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
-            Event details
-          </h2>
-          <TextField
-            label="Name"
-            name="name"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={!canWrite || isSaving}
-          />
-          <TextField
-            label="Display name"
-            name="display_name"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            disabled={!canWrite || isSaving}
-          />
-          <FormTextarea
-            label="Description"
-            controlClassName="min-h-24"
-            value={description}
-            onChange={setDescription}
-            disabled={!canWrite || isSaving}
-          />
+      <div>
+        <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Event details
+            </h2>
+            <TextField
+              label="Name"
+              name="name"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={!canWrite || isSaving}
+            />
+            <TextField
+              label="Display name"
+              name="display_name"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              disabled={!canWrite || isSaving}
+            />
+            <FormTextarea
+              label="Description"
+              controlClassName="min-h-24"
+              value={description}
+              onChange={setDescription}
+              disabled={!canWrite || isSaving}
+            />
 
-          <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-4">
-            <h3 className="mb-1 text-sm font-semibold text-[var(--text)]">
-              Event schedule
-            </h3>
-            <p className="mb-3 text-xs text-[var(--text-muted)]">
-              Hackathon = Event envelope only. CTF and KOTH clocks are set in
-              the mode schedules panel below (and under the CTF / KOTH nav
-              tabs).
-            </p>
-            <label className="mb-3 flex items-start gap-2 text-sm text-[var(--text)]">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0"
-                checked={isInfinite || isPlatformLive}
-                onChange={(e) => onInfiniteChange(e.target.checked)}
-                disabled={!canWrite || isSaving || isPlatformLive}
-              />
-              <span>
+            <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-4">
+              <h3 className="mb-3 text-sm font-semibold text-[var(--text)]">
+                Event schedule
+              </h3>
+              <label className="mb-3 flex items-center gap-2 text-sm text-[var(--text)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0"
+                  checked={isInfinite || isPlatformLive}
+                  onChange={(e) => onInfiniteChange(e.target.checked)}
+                  disabled={!canWrite || isSaving || isPlatformLive}
+                />
                 <span className="font-medium">Infinite event</span>
-                <span className="mt-0.5 block text-[var(--text-muted)]">
-                  No fixed Event end window (does not make CTF infinite).
-                </span>
-              </span>
-            </label>
-            {isPlatformLive ? (
-              <div className="mb-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text-muted)]">
-                <span className="font-medium text-[var(--text)]">
-                  Platform Live event
-                </span>
-                <span className="mt-0.5 block">
-                  Provisioned once for solo enrollment — not editable here. Only
-                  one Live event exists at a time.
-                </span>
+              </label>
+              {isPlatformLive ? (
+                <div className="mb-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text-muted)]">
+                  <span className="font-medium text-[var(--text)]">
+                    Platform Live event
+                  </span>
+                  <span className="mt-0.5 block">
+                    Provisioned once for solo enrollment — not editable here.
+                    Only one Live event exists at a time.
+                  </span>
+                </div>
+              ) : null}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                  label="Event start"
+                  name="start"
+                  type="datetime-local"
+                  required={!isInfinite}
+                  disabled={!canWrite || isSaving || isInfinite}
+                  value={startDatetime}
+                  onChange={(e) => setStartDatetime(e.target.value)}
+                />
+                <TextField
+                  label="Event end"
+                  name="end"
+                  type="datetime-local"
+                  required={!isInfinite}
+                  disabled={!canWrite || isSaving || isInfinite}
+                  value={endDatetime}
+                  onChange={(e) => setEndDatetime(e.target.value)}
+                />
               </div>
-            ) : null}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField
-                label="Event start"
-                name="start"
-                type="datetime-local"
-                required={!isInfinite}
-                disabled={!canWrite || isSaving || isInfinite}
-                value={startDatetime}
-                onChange={(e) => setStartDatetime(e.target.value)}
-              />
-              <TextField
-                label="Event end"
-                name="end"
-                type="datetime-local"
-                required={!isInfinite}
-                disabled={!canWrite || isSaving || isInfinite}
-                value={endDatetime}
-                onChange={(e) => setEndDatetime(e.target.value)}
-              />
             </div>
-          </div>
 
-          <TextField
-            label="Discord link"
-            name="discord"
-            value={discordLink}
-            onChange={(e) => setDiscordLink(e.target.value)}
-            disabled={!canWrite || isSaving}
-          />
+            <TextField
+              label="Discord link"
+              name="discord"
+              value={discordLink}
+              onChange={(e) => setDiscordLink(e.target.value)}
+              disabled={!canWrite || isSaving}
+            />
 
-          <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-[var(--text)]">
-              Player access
-            </h3>
-            <label className="flex items-start gap-2 text-sm text-[var(--text)]">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0"
-                checked={allowTeamRegistration}
-                onChange={(e) => setAllowTeamRegistration(e.target.checked)}
-                disabled={!canWrite || isSaving}
-              />
-              <span>
+            <div className="space-y-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-4">
+              <h3 className="text-sm font-semibold text-[var(--text)]">
+                Player access
+              </h3>
+              <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0"
+                  checked={allowTeamRegistration}
+                  onChange={(e) => setAllowTeamRegistration(e.target.checked)}
+                  disabled={!canWrite || isSaving}
+                />
                 <span className="font-medium">Allow team create / join</span>
-                <span className="mt-0.5 block text-[var(--text-muted)]">
-                  Players can create or join teams while this is on. Defaults to
-                  open before the event starts and auto-unchecks when the event
-                  starts.
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2 text-sm text-[var(--text)]">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0"
-                checked={showToClients}
-                onChange={(e) => setShowToClients(e.target.checked)}
-                disabled={!canWrite || isSaving}
-              />
-              <span>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0"
+                  checked={showToClients}
+                  onChange={(e) => setShowToClients(e.target.checked)}
+                  disabled={!canWrite || isSaving}
+                />
                 <span className="font-medium">Show event to clients</span>
-                <span className="mt-0.5 block text-[var(--text-muted)]">
-                  List this event in the player Events catalog. Turn off to hide
-                  it from clients without deleting the event.
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2 text-sm text-[var(--text)]">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0"
-                checked={isActive}
-                onChange={(e) => setIsActive(e.target.checked)}
-                disabled={!canWrite || isSaving}
-              />
-              <span>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                  disabled={!canWrite || isSaving}
+                />
                 <span className="font-medium">Active</span>
-                <span className="mt-0.5 block text-[var(--text-muted)]">
-                  Event and playing instance are active.
-                </span>
-              </span>
-            </label>
-          </div>
+              </label>
+            </div>
 
-          {canWrite ? (
-            <Button type="submit" disabled={isSaving}>
-              {isSaving ? "Saving…" : "Save details"}
-            </Button>
-          ) : (
-            <Alert variant="info">
-              You have read-only access to this hackathon.
-            </Alert>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-4">
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
-              Primary organization
-            </h2>
-            <OrganizationPicker
-              hackathonId={hackathonId}
-              selectedId={organizationId}
-              onChange={(id) => setOrganizationId(id)}
-              disabled={!canWrite || isSaving}
-            />
-          </div>
-
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
-              Attached sponsors
-            </h2>
-            <SponsorPicker
-              hackathonId={hackathonId}
-              selectedIds={sponsorIds}
-              onChange={(ids) => setSponsorIds(ids)}
-              disabled={!canWrite || isSaving}
-            />
+            {!canWrite ? (
+              <Alert variant="info">
+                You have read-only access to this hackathon.
+              </Alert>
+            ) : null}
           </div>
 
           {isRoot || isPlatformOperator ? (
-            <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+            <section className="flex min-h-0 flex-col rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)]">
+              <h2 className="mb-1 text-sm font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                Event administrators
+              </h2>
+              <p className="mb-3 text-xs text-[var(--text-muted)]">
+                Main admins who can manage this event.
+              </p>
               <HackathonUserAssignmentSection
+                label=""
                 selectedIds={assigneeIds}
                 selectedUsers={assigneeUsers}
                 onChange={(ids, users) => {
@@ -495,26 +486,20 @@ export function EventHackathonDetailsPanel({ hackathonId, onSaved }: Props) {
                 }}
                 disabled={!canWrite || isSaving}
               />
-            </div>
+            </section>
           ) : null}
+          </div>
+
+          <div className="flex flex-col gap-5 lg:sticky lg:top-4">
+            <EventModesOverview hackathonId={hackathonId} />
+            <EventLiveDashboardSettingsPanel
+              ref={liveDashboardRef}
+              hackathonId={hackathonId}
+              disabled={isSaving}
+            />
+          </div>
         </div>
-      </form>
-
-      <EventModeSchedulePanel
-        hackathonId={hackathonId}
-        showEvent
-        visibleModes={["ctf", "koth"]}
-        title="Event & mode schedules"
-        description="Set Event, CTF, and KOTH times here. Mode play never uses Event start/end. A&D is skipped for now."
-        className="mt-5"
-      />
-
-      <div className="mt-5">
-        <EventLiveDashboardSettingsPanel
-          hackathonId={hackathonId}
-          disabled={isSaving}
-        />
       </div>
     </div>
   );
-}
+});

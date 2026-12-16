@@ -66,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="flex min-h-dvh flex-col transition-[margin] duration-300"
         style={{ marginLeft: mainMarginLeft }}
       >
-        <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden px-3 pb-4 pt-0 sm:px-6 lg:px-8">
+        <div className="flex min-h-0 flex-1 flex-col px-3 pb-4 pt-0 sm:px-6 lg:px-8">
           <AppHeader
             isPlatformOperator={isPlatformOperator}
             isEventOnlyAdmin={isEventOnlyAdmin}
@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onLogout={handleLogout}
             isLoggingOut={isLoggingOut}
           />
-          <main className="min-h-0 min-w-0 flex-1">{children}</main>
+          <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden">{children}</main>
         </div>
       </div>
 

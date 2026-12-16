@@ -1,30 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { StickyToolbar } from "@/components/ui/sticky-toolbar";
-import { EventHackathonDetailsPanel } from "@/features/events/event-hackathon-details-panel";
+import { useHaasAccess } from "@/features/auth/haas-access-context";
+import {
+  EventHackathonDetailsPanel,
+  type EventHackathonDetailsHandle,
+} from "@/features/events/event-hackathon-details-panel";
 import { EventHackathonRosterPanel } from "@/features/events/event-hackathon-roster-panel";
+import { EventOrgSponsorsPanel } from "@/features/events/event-org-sponsors-panel";
 import { useSelectedEvent } from "@/features/events/selected-event-context";
-import { getHackathon } from "@/features/hackathons/hackathon-api";
-import { EventOrganizationsView } from "@/features/organizations/event-organizations-view";
 import { EventStaffRolesPanel } from "@/features/roles/event-staff-roles-panel";
-import { EventSponsorsView } from "@/features/sponsors/event-sponsors-view";
-import { redirectIfUnauthorized } from "@/lib/client-api";
-import { hackathonLabel } from "@/lib/display-name";
-import type { Hackathon } from "@/types/hackathon";
 
-type Tab = "details" | "roster" | "staff" | "organizations" | "sponsors";
+type Tab = "details" | "roster" | "staff" | "orgs-sponsors";
 
 const TABS: { id: Tab; label: string; description: string }[] = [
   {
     id: "details",
     label: "Details",
-    description: "Name, schedule, status, main admins, and primary attachments.",
+    description: "",
   },
   {
     id: "roster",
@@ -39,21 +38,18 @@ const TABS: { id: Tab; label: string; description: string }[] = [
       "Assign Manager, Moderator, and other limited roles for this event.",
   },
   {
-    id: "organizations",
-    label: "Organizations",
-    description: "Create and manage organizations for this event.",
-  },
-  {
-    id: "sponsors",
-    label: "Sponsors",
-    description: "Create and attach sponsors to this event.",
+    id: "orgs-sponsors",
+    label: "Organizations & sponsors",
+    description: "Set the primary organization and attached sponsors for this event.",
   },
 ];
 
 function parseTab(value: string | null): Tab {
+  if (value === "organizations" || value === "sponsors") {
+    return "orgs-sponsors";
+  }
   if (
-    value === "organizations" ||
-    value === "sponsors" ||
+    value === "orgs-sponsors" ||
     value === "staff" ||
     value === "roster" ||
     value === "details"
@@ -68,11 +64,14 @@ type Props = { hackathonId: string };
 export function EventHackathonView({ hackathonId }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { canMutateEvent } = useHaasAccess();
   const { setSelectedHackathonId } = useSelectedEvent();
+  const detailsRef = useRef<EventHackathonDetailsHandle>(null);
   const [activeId, setActiveId] = useState(hackathonId);
   const [tab, setTab] = useState<Tab>(() => parseTab(searchParams.get("tab")));
-  const [hackathon, setHackathon] = useState<Hackathon | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const canWrite = canMutateEvent(activeId);
 
   useEffect(() => {
     setActiveId(hackathonId);
@@ -82,22 +81,6 @@ export function EventHackathonView({ hackathonId }: Props) {
   useEffect(() => {
     setTab(parseTab(searchParams.get("tab")));
   }, [searchParams]);
-
-  const loadTitle = useCallback(async () => {
-    if (!activeId) return;
-    try {
-      const data = await getHackathon(activeId);
-      setHackathon(data);
-      setError(null);
-    } catch (err) {
-      if (redirectIfUnauthorized(err, router)) return;
-      setError(err instanceof Error ? err.message : "Failed to load hackathon");
-    }
-  }, [activeId, router]);
-
-  useEffect(() => {
-    void loadTitle();
-  }, [loadTitle]);
 
   function onTabChange(next: Tab) {
     setTab(next);
@@ -116,53 +99,52 @@ export function EventHackathonView({ hackathonId }: Props) {
 
   return (
     <div className="w-full">
-      <PageHeader
-        eyebrow="Event workspace"
-        title="Hackathon"
-        description={
-          hackathon
-            ? `Manage ${hackathonLabel(hackathon)} — details, playing roster, staff, organizations, and sponsors.`
-            : "Edit this event and manage roster, staff, organizations, and sponsors."
-        }
-      />
+      <PageHeader eyebrow="Event workspace" title="Hackathon" />
 
-      <StickyToolbar layout="stack">
-        <div className="flex flex-wrap gap-2">
-          {TABS.map((item) => (
+      <StickyToolbar layout="plain">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {TABS.map((item) => (
+              <Button
+                key={item.id}
+                size="sm"
+                variant={tab === item.id ? "primary" : "secondary"}
+                onClick={() => onTabChange(item.id)}
+              >
+                {item.label}
+              </Button>
+            ))}
+          </div>
+          {tab === "details" && canWrite ? (
             <Button
-              key={item.id}
               size="sm"
-              variant={tab === item.id ? "primary" : "secondary"}
-              onClick={() => onTabChange(item.id)}
+              disabled={isSaving}
+              onClick={() => void detailsRef.current?.save()}
             >
-              {item.label}
+              {isSaving ? "Saving…" : "Save"}
             </Button>
-          ))}
+          ) : null}
         </div>
-        <p className="text-xs text-[var(--text-muted)]">{activeTab.description}</p>
+        {activeTab.description ? (
+          <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
+            {activeTab.description}
+          </p>
+        ) : null}
       </StickyToolbar>
-
-      {error ? (
-        <div className="mb-3">
-          <Alert variant="error">{error}</Alert>
-        </div>
-      ) : null}
 
       {tab === "details" ? (
         <EventHackathonDetailsPanel
+          ref={detailsRef}
           hackathonId={activeId}
-          onSaved={(h) => setHackathon(h)}
+          onSavingChange={setIsSaving}
         />
       ) : null}
       {tab === "roster" ? (
         <EventHackathonRosterPanel hackathonId={activeId} />
       ) : null}
       {tab === "staff" ? <EventStaffRolesPanel hackathonId={activeId} /> : null}
-      {tab === "organizations" ? (
-        <EventOrganizationsView hackathonId={activeId} embedded />
-      ) : null}
-      {tab === "sponsors" ? (
-        <EventSponsorsView hackathonId={activeId} embedded />
+      {tab === "orgs-sponsors" ? (
+        <EventOrgSponsorsPanel hackathonId={activeId} />
       ) : null}
     </div>
   );

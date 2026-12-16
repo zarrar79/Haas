@@ -341,6 +341,30 @@ export function approveTeamMember(
   );
 }
 
+/** Approve a team membership request (dedicated membership endpoint). */
+export function approveTeamMembership(
+  hackathonId: string,
+  teamId: string,
+  membershipId: string,
+) {
+  return haasSend<TeamMember>(
+    `hackathons/${hackathonId}/teams/${teamId}/members/${membershipId}/approve`,
+    { method: "POST", body: {} },
+  );
+}
+
+/** Reject a team membership request. */
+export function rejectTeamMembership(
+  hackathonId: string,
+  teamId: string,
+  membershipId: string,
+) {
+  return haasSend<TeamMember>(
+    `hackathons/${hackathonId}/teams/${teamId}/members/${membershipId}/reject`,
+    { method: "POST", body: {} },
+  );
+}
+
 export function listTeamMembers(hackathonId: string, teamId: string) {
   return haasList<TeamMember>(
     `hackathons/${hackathonId}/teams/${teamId}/members`,
@@ -405,6 +429,57 @@ export function deleteTeamNetworkPolicy(
   return haasSend<{ id: string; network_policy: TeamNetworkPolicy }>(
     `${teamItemPath(hackathonId, teamId)}/network-policy/delete`,
     { method: "POST", body: {} },
+  );
+}
+
+export type TeamReportChallengeRow = {
+  challenge_id?: string;
+  challenge__name?: string;
+  category?: string | null;
+  difficulty?: string | null;
+  solved?: boolean;
+  points?: number;
+  submissions?: number;
+  first_blood?: number;
+  /** Legacy aliases from older report payload. */
+  total?: number;
+  solves?: number;
+};
+
+export type TeamReportRecentScore = {
+  id: string;
+  challenge?: string | null;
+  question?: string | null;
+  user?: string | null;
+  score?: number;
+  first_blood_score?: number;
+  bonus_score?: number;
+  points?: number;
+  created_at?: string;
+};
+
+export type TeamReport = {
+  team: EventTeam;
+  totals: {
+    score?: number;
+    base?: number;
+    first_blood?: number;
+    bonus?: number;
+    solves?: number;
+    challenges_solved?: number;
+    challenges_total?: number;
+    active_machines?: number;
+    members?: number;
+  };
+  members: TeamMember[];
+  by_challenge: TeamReportChallengeRow[];
+  recent_scores?: TeamReportRecentScore[];
+};
+
+/** Per-hackathon progress: scores, challenge solve status, members. */
+export function getTeamReport(hackathonId: string, teamId: string) {
+  return haasGet<TeamReport>(
+    `hackathons/${hackathonId}/reports/teams/${teamId}`,
   );
 }
 

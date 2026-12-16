@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { PageGate } from "@/components/ui/async-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -106,6 +107,12 @@ export function EventOrganizationsView({
   );
 
   return (
+<PageGate
+      loading={isLoading}
+      hasData={rows.length > 0}
+      variant="table"
+      label="Loading organizations…"
+    >
     <div className="w-full space-y-3">
       {!embedded ? (
         <PageHeader
@@ -224,5 +231,6 @@ export function EventOrganizationsView({
         onSaved={() => void load()}
       />
     </div>
+    </PageGate>
   );
 }

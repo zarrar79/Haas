@@ -20,7 +20,9 @@ import {
   createChallengeMultipart,
   createChallengeQuestion,
   getChallenge,
+  listChallengeQuestions,
   updateChallengeMultipart,
+  updateChallengeQuestion,
 } from "@/features/challenges/challenge-api";
 import { parseChallengeYamlFile } from "@/features/challenges/parse-challenge-yaml";
 import { useHaasAccess } from "@/features/auth/haas-access-context";
@@ -180,9 +182,13 @@ export function ChallengeCreateModal({
   const [source, setSource] = useState("");
   const [difficulty, setDifficulty] = useState("");
   const [name, setName] = useState("");
+  const [author, setAuthor] = useState("");
   const [description, setDescription] = useState("");
   const [hintText, setHintText] = useState("");
   const [hintVisible, setHintVisible] = useState(true);
+  const [firstBloodScore, setFirstBloodScore] = useState("0");
+  /** Points per flag/question — challenge total is the sum of question scores. */
+  const [challengeScore, setChallengeScore] = useState("100");
 
   const [dockerType, setDockerType] = useState("docker");
   const [dockerOs, setDockerOs] = useState("Linux");
@@ -254,6 +260,7 @@ export function ChallengeCreateModal({
     setSource("");
     setDifficulty("");
     setName("");
+    setAuthor("");
     setDescription("");
     setDockerType("docker");
     setDockerOs("Linux");
@@ -274,6 +281,8 @@ export function ChallengeCreateModal({
     setIsActive(true);
     setHintText("");
     setHintVisible(true);
+    setFirstBloodScore("0");
+    setChallengeScore("100");
     setQuestions([{ name: "", description: "", score: "100", answer: "" }]);
   }
 
@@ -337,9 +346,11 @@ export function ChallengeCreateModal({
       .then((challenge) => {
         if (cancelled) return;
         setName(challenge.name || "");
+        setAuthor(challenge.author || "");
         setDescription(challenge.description || "");
         setHintText(challenge.hint_text || "");
         setHintVisible(challenge.hint_text ? Boolean(challenge.hint_visible) : true);
+        setFirstBloodScore(String(challenge.first_blood_score ?? 0));
         setChallengeType(asId(challenge.challenge_type));
         setCategory(asId(challenge.category));
         setSource(asId(challenge.challenge_source));
@@ -371,6 +382,21 @@ export function ChallengeCreateModal({
           );
         }
         setStep("basics");
+
+        // Score lives on questions; prefer first question, else total_score.
+        return listChallengeQuestions(challengeId, hackathonId || null).then(
+          (questions) => {
+            if (cancelled) return;
+            if (questions.length > 0) {
+              // Per-flag score (same value applied to each question on save).
+              setChallengeScore(String(questions[0]?.score ?? 100));
+            } else if (typeof challenge.total_score === "number") {
+              setChallengeScore(String(challenge.total_score));
+            } else {
+              setChallengeScore("100");
+            }
+          },
+        );
       })
       .catch((err) => {
         if (!cancelled) {
@@ -476,10 +502,16 @@ export function ChallengeCreateModal({
 
       const form = new FormData();
       form.set("name", name.trim());
+      // Empty string clears author on edit so players no longer see a stale name.
+      form.set("author", author.trim());
       form.set("description", description.trim());
       // Hint: empty text clears it on edit; visibility controls what players see.
       form.set("hint_text", hintText.trim());
       form.set("hint_visible", String(hintVisible));
+      form.set(
+        "first_blood_score",
+        String(Math.max(0, Math.floor(Number(firstBloodScore) || 0))),
+      );
       if (challengeType) form.set("challenge_type", challengeType);
       if (category) form.set("category", category);
       if (difficulty) form.set("difficulty_level", difficulty);
@@ -552,12 +584,39 @@ export function ChallengeCreateModal({
       if (staticFile) form.set("file", staticFile);
       if (dockerMedia) form.set("docker_media", dockerMedia);
 
+      const scorePoints = Math.max(
+        0,
+        Math.floor(Number(challengeScore) || 0),
+      );
+      const questionScopeId = isPlatformOperator
+        ? null
+        : hackathonId || createHackathonId || null;
+
+      async function applyScoreToQuestions(targetChallengeId: string) {
+        const existing = await listChallengeQuestions(
+          targetChallengeId,
+          questionScopeId,
+        );
+        for (const q of existing) {
+          if (!q.id) continue;
+          if ((q.score ?? 0) === scorePoints) continue;
+          await updateChallengeQuestion(
+            targetChallengeId,
+            q.id,
+            { score: scorePoints },
+            questionScopeId,
+          );
+        }
+      }
+
       if (isEdit && challengeId) {
         await updateChallengeMultipart(
           challengeId,
           form,
           hackathonId || null,
         );
+        // Challenge points are stored on questions/flags, not the challenge row.
+        await applyScoreToQuestions(challengeId);
       } else {
         // Platform operators always create into the catalog (no event bind).
         // Attach to hackathons afterward from the Challenges table.
@@ -576,10 +635,10 @@ export function ChallengeCreateModal({
               {
                 name: q.name.trim(),
                 description: q.description.trim() || undefined,
-                score: Number(q.score) || 0,
+                score: Number(q.score) || scorePoints,
                 is_active: true,
               },
-              isPlatformOperator ? null : hackathonId || createHackathonId || null,
+              questionScopeId,
             );
             await createChallengeAnswer(
               challenge.id,
@@ -588,9 +647,12 @@ export function ChallengeCreateModal({
                 answer: q.answer.trim(),
                 team: null,
               },
-              isPlatformOperator ? null : hackathonId || createHackathonId || null,
+              questionScopeId,
             );
           }
+        } else {
+          // Dynamic flags are auto-created with difficulty defaults — override.
+          await applyScoreToQuestions(challenge.id);
         }
       }
 
@@ -770,6 +832,42 @@ export function ChallengeCreateModal({
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
+              <div className="sm:col-span-2">
+                <TextField
+                  label="Author"
+                  name="author"
+                  value={author}
+                  placeholder="Optional — shown to players when set"
+                  onChange={(e) => setAuthor(e.target.value)}
+                />
+              </div>
+              <TextField
+                label="Score"
+                name="challenge_score"
+                type="number"
+                min={0}
+                step={1}
+                value={challengeScore}
+                placeholder="100"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setChallengeScore(next);
+                  // Keep static question drafts in sync while authoring.
+                  setQuestions((prev) =>
+                    prev.map((row) => ({ ...row, score: next || "0" })),
+                  );
+                }}
+              />
+              <TextField
+                label="First blood"
+                name="first_blood_score"
+                type="number"
+                min={0}
+                step={1}
+                value={firstBloodScore}
+                placeholder="0"
+                onChange={(e) => setFirstBloodScore(e.target.value)}
+              />
               <div className="sm:col-span-2">
                 <MarkdownField
                   label="Description"
