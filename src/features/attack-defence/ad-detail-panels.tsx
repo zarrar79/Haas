@@ -2331,7 +2331,7 @@ export function MachineDetailPanel({
               </Button>
             ) : null}
           </div>
-          <p className="text-xs text-[var(--text-muted)]">{trust.help}</p>
+          {/* <p className="text-xs text-[var(--text-muted)]">{trust.help}</p> */}
           {machine.server_cert_sha256 ? (
             <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[auto_1fr]">
               <dt className="text-[var(--text-muted)]">Fingerprint (SHA-256)</dt>

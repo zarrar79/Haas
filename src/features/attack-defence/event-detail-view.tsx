@@ -1356,7 +1356,7 @@ export function AdEventDetailView({
             </AdTabFilterBar>
           }
           columns={[
-            { key: "name", header: "Name", render: (r) => r.name },
+            { key: "name", header: "Name", wrap: true, render: (r) => r.name },
             {
               key: "pts",
               header: "Base points",
@@ -3531,6 +3531,7 @@ export function AdEventDetailView({
 
 type TableColumn<T> = {
   key: string;
+  wrap?: boolean;
   header: string;
   sticky?: "left" | "right";
   render: (row: T) => React.ReactNode;
